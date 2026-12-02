@@ -142,6 +142,15 @@ void main() {
     });
   });
 
+  test('login forwards an optional identity token', () async {
+    await sdk.login('customer');
+    await sdk.login('customer', identityToken: 'jwt-token');
+    expect(calls.skip(1).map((call) => call.arguments), [
+      {'externalId': 'customer'},
+      {'externalId': 'customer', 'identityToken': 'jwt-token'},
+    ]);
+  });
+
   test(
     'events preserve recursive JSON and return the native event ID',
     () async {

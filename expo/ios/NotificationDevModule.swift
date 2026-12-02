@@ -68,7 +68,10 @@ public final class NotificationDevModule: Module, @unchecked Sendable {
     case "getState": return try encode(sdk.state)
     case "getTags": return try encode(sdk.getTags())
     case "getEmail": return try encode(sdk.getEmail())
-    case "login": try await sdk.login(string("externalId"))
+    case "login":
+      var identityToken: String?
+      if case .string(let value) = args["identityToken"] { identityToken = value }
+      try await sdk.login(string("externalId"), identityToken: identityToken)
     case "logout": try await sdk.logout()
     case "setEmail": try await sdk.setEmail(string("address"), optedIn: boolean("optedIn"))
     case "removeEmail": try await sdk.removeEmail()

@@ -66,7 +66,7 @@ class NotificationDevModule : Module() {
             "getState" -> return json.encodeToString(NotificationDev.getState())
             "getTags" -> return json.encodeToString(NotificationDev.getTags())
             "getEmail" -> return json.encodeToString(NotificationDev.getEmail())
-            "login" -> NotificationDev.login(string("externalId"))
+            "login" -> NotificationDev.login(string("externalId"), args["identityToken"]?.jsonPrimitive?.contentOrNull)
             "logout" -> NotificationDev.logout()
             "setEmail" -> NotificationDev.setEmail(string("address"), boolean("optedIn"))
             "removeEmail" -> NotificationDev.removeEmail()

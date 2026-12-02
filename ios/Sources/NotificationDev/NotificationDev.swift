@@ -174,13 +174,17 @@ public final class NotificationDev {
     public func getTags() -> [String: JSONValue] { state.user.tags }
 
     public func getEmail() -> EmailSubscription? { state.user.email }
-    public func login(_ externalId: String) async throws {
+    /// Log in as `externalId`. Pass `identityToken`, a short-lived JWT issued by your server
+    /// for this user, when the project uses identity verification.
+    public func login(_ externalId: String, identityToken: String? = nil) async throws {
         communicationIdentityTransition = true
         defer { communicationIdentityTransition = false; publishCommunicationScope() }
         CommunicationAssociationScope.publish(nil)
         if let association = state.associationId { CommunicationEnrichment.clear(associationId: association) }
         foregroundSuppression = nil
-        try await perform("login", ["externalId": .string(externalId)])
+        var arguments: [String: JSONValue] = ["externalId": .string(externalId)]
+        if let identityToken { arguments["identityToken"] = .string(identityToken) }
+        try await perform("login", arguments)
     }
 
     public func logout() async throws {

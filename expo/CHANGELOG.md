@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+
+- Update native Android and Swift dependencies to 0.5.0.
+- Add an optional `identityToken` to `login` for identity verification: a short-lived JWT your server signs for the user. Projects in required mode reject logins without one.
+
 ## 0.4.1
 
 - Update native Android and Swift dependencies to 0.4.1.

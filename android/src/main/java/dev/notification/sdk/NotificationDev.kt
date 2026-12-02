@@ -60,9 +60,13 @@ object NotificationDev {
 
     suspend fun refresh(): SdkState = ready().engine.refresh()
 
-    suspend fun login(externalId: String) {
+    /**
+     * Log in as [externalId]. Pass [identityToken], a short-lived JWT issued by your server for
+     * this user, when the project uses identity verification.
+     */
+    suspend fun login(externalId: String, identityToken: String? = null) {
         foregroundSuppression = null
-        ready().engine.login(externalId)
+        ready().engine.login(externalId, identityToken)
     }
 
     suspend fun logout() {

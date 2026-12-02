@@ -1,6 +1,6 @@
 # Flutter SDK integration
 
-This guide targets SDK release `0.4.1`. Inspect the app's existing notification
+This guide targets SDK release `0.5.0`. Inspect the app's existing notification
 integration before changing startup or callback ownership. Use the public project
 UUID from the dashboard, never a server API key. Configure matching FCM/APNs
 providers in the dashboard or use the `push-provider-setup` skill with MCP
@@ -16,7 +16,7 @@ Android/iOS plugin over the native SDKs. Requires Flutter 3.44+, Dart 3.12+, JDK
 
 ```yaml
 dependencies:
-  notification_dev: ^0.4.1
+  notification_dev: ^0.5.0
 ```
 
 Run `flutter pub get`. Android downloads the native SDK from Maven Central; iOS downloads the released Swift package from GitHub. No native SDK checkout or local Gradle composite build is required.
@@ -74,6 +74,17 @@ final subscription = sdk.states.listen((state) { /* Update your UI. */ });
 ```
 
 Initialization waits for local readiness, not server registration. Automatic integration handles native startup and push callbacks without host code edits. Use the same configuration each startup. See [shared behavior](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/README.md#shared-behavior).
+
+### Verified login
+
+Requires SDK 0.5.0 or later. If your project uses identity verification, have your server issue a short-lived identity token for the signed-in user (HS256 JWT: `sub` = the external ID, `aud` = your project ID, `exp` ≤ 15 minutes, signed with the project's identity secret) and pass it to login:
+
+```dart
+final token = await api.notificationDevIdentityToken(); // your server endpoint
+await sdk.login('opaque-customer-id', identityToken: token);
+```
+
+Without a token, login still works while the project's identity verification mode is optional, but the SDK cannot read tags or email of a user that already existed. Server code for common languages: the notification.dev MCP skill reference `identity-verification.md`, or ask your coding agent connected to notification.dev to set it up.
 
 `getState()`, `getTags()`, and `getEmail()` read local values; `refresh()` fetches server state. Tags accept strings, booleans, and finite numbers; event properties accept JSON. Failures throw `SdkException`. Cancel stream subscriptions when finished.
 

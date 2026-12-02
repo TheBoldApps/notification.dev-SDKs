@@ -18,13 +18,13 @@ server API key.
 ## Install with Swift Package Manager
 
 In Xcode, choose **File > Add Package Dependencies**, enter
-`https://github.com/TheBoldApps/notification.dev-SDKs`, select version `0.4.1`,
+`https://github.com/TheBoldApps/notification.dev-SDKs`, select version `0.5.0`,
 and add the `NotificationDev` product to your app target.
 
 For another Swift package, declare:
 
 ```swift
-.package(url: "https://github.com/TheBoldApps/notification.dev-SDKs", exact: "0.4.1")
+.package(url: "https://github.com/TheBoldApps/notification.dev-SDKs", exact: "0.5.0")
 ```
 
 Add `.product(name: "NotificationDev", package: "notification.dev-SDKs")` to
@@ -42,7 +42,7 @@ import NotificationDev
 let sdk = try await NotificationDev.initialize(SdkConfig(
     projectId: "YOUR_PUBLIC_PROJECT_UUID"
 ))
-try await sdk.login("opaque-customer-id")
+try await sdk.login("opaque-customer-id") // add identityToken: from your server when identity verification is on
 try await sdk.setTags(["plan": .string("premium")])
 try await sdk.setEmail("customer@example.com", optedIn: true)
 try await sdk.setPushOptedIn(true)

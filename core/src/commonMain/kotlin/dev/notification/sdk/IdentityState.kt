@@ -9,7 +9,12 @@ internal sealed interface IdentityTransition {
 
     @Serializable
     @SerialName("login")
-    data class Login(override val id: String, val externalId: String) : IdentityTransition
+    data class Login(
+        override val id: String,
+        val externalId: String,
+        // Persisted so a retry repeats the exact request; a completed login replays after the token expires.
+        val identityToken: String? = null
+    ) : IdentityTransition
 
     @Serializable
     @SerialName("logout")
@@ -31,13 +36,17 @@ internal data class IdentityState(
         }
     }
 
-    fun beginLogin(externalId: String): IdentityState {
+    /**
+     * A pending login for the same user is retried with its original identity token, so the
+     * request stays identical. An expired token is rejected, which clears the pending login.
+     */
+    fun beginLogin(externalId: String, identityToken: String? = null): IdentityState {
         val login = transition as? IdentityTransition.Login
         if (isLoggingOut || (login != null && login.externalId != externalId)) {
             sdkFailure("IDENTITY_CHANGE_PENDING")
         }
 
-        return copy(transition = login ?: IdentityTransition.Login(newId(), externalId))
+        return copy(transition = login ?: IdentityTransition.Login(newId(), externalId, identityToken))
     }
 
     fun beginLogout(): IdentityState {

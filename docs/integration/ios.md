@@ -1,6 +1,6 @@
 # iOS SDK integration
 
-This guide targets SDK release `0.4.1`. Inspect the app's existing notification
+This guide targets SDK release `0.5.0`. Inspect the app's existing notification
 integration before changing startup or callback ownership. Use the public project
 UUID from the dashboard, never a server API key. Configure matching FCM/APNs
 providers in the dashboard or use the `push-provider-setup` skill with MCP
@@ -15,13 +15,13 @@ Swift API for iOS 15+, using direct APNs. Installing a published release require
 ## Install with Swift Package Manager
 
 In Xcode, choose **File > Add Package Dependencies**, enter
-`https://github.com/TheBoldApps/notification.dev-SDKs`, select version `0.4.1`,
+`https://github.com/TheBoldApps/notification.dev-SDKs`, select version `0.5.0`,
 and add the `NotificationDev` product to your app target.
 
 For another Swift package, declare:
 
 ```swift
-.package(url: "https://github.com/TheBoldApps/notification.dev-SDKs", exact: "0.4.1")
+.package(url: "https://github.com/TheBoldApps/notification.dev-SDKs", exact: "0.5.0")
 ```
 
 Add `.product(name: "NotificationDev", package: "notification.dev-SDKs")` to
@@ -47,6 +47,17 @@ for await state in sdk.states { /* Update your UI. */ }
 ```
 
 See [shared behavior](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/README.md#shared-behavior). Observe `diagnostics` for errors. Cancel stream tasks to release observers.
+
+### Verified login
+
+Requires SDK 0.5.0 or later. If your project uses identity verification, have your server issue a short-lived identity token for the signed-in user (HS256 JWT: `sub` = the external ID, `aud` = your project ID, `exp` ≤ 15 minutes, signed with the project's identity secret) and pass it to login:
+
+```swift
+let token = try await api.notificationDevIdentityToken() // your server endpoint
+try await sdk.login("opaque-customer-id", identityToken: token)
+```
+
+Without a token, login still works while the project's identity verification mode is optional, but the SDK cannot read tags or email of a user that already existed. Server code for common languages: the notification.dev MCP skill reference `identity-verification.md`, or ask your coding agent connected to notification.dev to set it up.
 
 ## Permissions and APNs
 

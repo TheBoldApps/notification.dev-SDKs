@@ -19,7 +19,7 @@ server API key.
 
 ```yaml
 dependencies:
-  notification_dev: ^0.4.1
+  notification_dev: ^0.5.0
 ```
 
 Run `flutter pub get`. Android downloads the native SDK from Maven Central; iOS downloads the released Swift package from GitHub. No native SDK checkout or local Gradle composite build is required.
@@ -45,7 +45,7 @@ final sdk = await NotificationDev.initialize(const SdkConfig(
   projectId: 'YOUR_PUBLIC_PROJECT_UUID',
   androidSmallIcon: 'ic_notification',
 ));
-await sdk.login('opaque-customer-id');
+await sdk.login('opaque-customer-id'); // add identityToken: from your server when identity verification is on
 await sdk.setTags({'plan': 'premium'});
 await sdk.setEmail('customer@example.com', optedIn: true);
 await sdk.setPushOptedIn(true);

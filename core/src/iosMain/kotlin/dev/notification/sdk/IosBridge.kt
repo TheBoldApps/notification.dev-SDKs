@@ -84,7 +84,7 @@ class IosBridge @Throws(Exception::class) constructor(
                         args["apnsEnvironment"]?.jsonPrimitive?.contentOrNull
                     ))
                     "refresh" -> result = wireJson.encodeToString(client.refresh())
-                    "login" -> client.login(string("externalId"))
+                    "login" -> client.login(string("externalId"), args["identityToken"]?.jsonPrimitive?.contentOrNull)
                     "logout" -> client.logout()
                     "pushOptIn" -> client.setPushOptedIn(bool("enabled"))
                     "email" -> client.setEmail(string("address"), bool("optedIn"))

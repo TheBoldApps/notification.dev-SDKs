@@ -92,9 +92,9 @@ class CoreClient internal constructor(
 
     suspend fun refresh(): SdkState = engine.refresh()
 
-    suspend fun login(externalId: String) = presentation.withLock {
+    suspend fun login(externalId: String, identityToken: String? = null) = presentation.withLock {
         val before = state.value.associationId
-        engine.login(externalId)
+        engine.login(externalId, identityToken)
 
         if (before != state.value.associationId) {
             clearIdentityPresentation()

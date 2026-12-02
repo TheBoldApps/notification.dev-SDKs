@@ -15,8 +15,8 @@ let package = Package(
         .target(name: "NotificationDevActivityKit", path: "ios/Sources/NotificationDevActivityKit"),
         .binaryTarget(
             name: "NotificationCore",
-            url: "https://github.com/TheBoldApps/notification.dev-SDKs/releases/download/0.4.1/NotificationCore.xcframework.zip",
-            checksum: "fadabed1fab370a2e8c5de5a4d7fcce6200ce2945288df2b191aa08a31c38c73"
+            url: "https://github.com/TheBoldApps/notification.dev-SDKs/releases/download/0.5.0/NotificationCore.xcframework.zip",
+            checksum: "aa04655d2104fc5ec390389559599770d277dacb07934110311c72cafc46b6f2"
         ),
         .target(
             name: "NotificationDev",

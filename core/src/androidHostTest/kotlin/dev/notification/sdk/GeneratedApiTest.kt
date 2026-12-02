@@ -47,7 +47,7 @@ class GeneratedApiTest {
             assertEquals(registration, transport.register("installation", "secret"))
             val body = server.next("POST", "/v1/sdk/installations", "installation", null).bodyJson()
             assertEquals(
-                wireJson.parseToJsonElement("""{"projectId":"project","installationId":"installation","registrationSecret":"secret","platform":"android","sdkVersion":"0.4.1","metadata":{"appVersion":"1.2","locale":"en"}}"""),
+                wireJson.parseToJsonElement("""{"projectId":"project","installationId":"installation","registrationSecret":"secret","platform":"android","sdkVersion":"0.5.0","metadata":{"appVersion":"1.2","locale":"en"}}"""),
                 body
             )
 
@@ -60,6 +60,13 @@ class GeneratedApiTest {
             assertEquals(
                 wireJson.parseToJsonElement("""{"associationId":"association","externalId":"customer"}"""),
                 server.next("POST", "/v1/sdk/installations/installation/login", "login").bodyJson()
+            )
+
+            server.replyState()
+            transport.identity("installation", "credential", "verified-login", "association", "customer", "jwt")
+            assertEquals(
+                wireJson.parseToJsonElement("""{"associationId":"association","externalId":"customer","identityToken":"jwt"}"""),
+                server.next("POST", "/v1/sdk/installations/installation/login", "verified-login").bodyJson()
             )
 
             server.replyState()

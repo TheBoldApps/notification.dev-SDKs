@@ -1,6 +1,6 @@
 # Android SDK integration
 
-This guide targets SDK release `0.4.1`. Inspect the app's existing notification
+This guide targets SDK release `0.5.0`. Inspect the app's existing notification
 integration before changing startup or callback ownership. Use the public project
 UUID from the dashboard, never a server API key. Configure matching FCM/APNs
 providers in the dashboard or use the `push-provider-setup` skill with MCP
@@ -19,7 +19,7 @@ then add to the app module:
 
 ```kotlin
 dependencies {
-    implementation("dev.notification:android-sdk:0.4.1")
+    implementation("dev.notification:android-sdk:0.5.0")
 }
 ```
 
@@ -67,6 +67,17 @@ NotificationDev.state.collect { state -> /* Update your UI. */ }
 ```
 
 See [shared behavior](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/README.md#shared-behavior). Collect `diagnostics` for errors; `loggingEnabled = true` enables sanitized Logcat output under `NotificationDev`. Custom WorkManager hosts must initialize WorkManager before the SDK. Use only the main application process.
+
+### Verified login
+
+Requires SDK 0.5.0 or later. If your project uses identity verification, have your server issue a short-lived identity token for the signed-in user (HS256 JWT: `sub` = the external ID, `aud` = your project ID, `exp` ≤ 15 minutes, signed with the project's identity secret) and pass it to login:
+
+```kotlin
+val token = api.notificationDevIdentityToken() // your server endpoint
+NotificationDev.login("opaque-customer-id", identityToken = token)
+```
+
+Without a token, login still works while the project's identity verification mode is optional, but the SDK cannot read tags or email of a user that already existed. Server code for common languages: the notification.dev MCP skill reference `identity-verification.md`, or ask your coding agent connected to notification.dev to set it up.
 
 ## Notifications and permissions
 

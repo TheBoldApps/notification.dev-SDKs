@@ -214,7 +214,10 @@ public final class NotificationDevPlugin: NSObject, @preconcurrency FlutterPlugi
                 case "getTags": result(try encode(sdk.getTags()))
                 case "getEmail": result(try encode(sdk.getEmail()))
                 case "login":
-                    try await sdk.login(try string(arguments, "externalId"))
+                    try await sdk.login(
+                        try string(arguments, "externalId"),
+                        identityToken: arguments["identityToken"] as? String
+                    )
                     result(nil)
                 case "logout":
                     try await sdk.logout()

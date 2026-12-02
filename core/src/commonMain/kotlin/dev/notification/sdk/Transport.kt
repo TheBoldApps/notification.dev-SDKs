@@ -18,7 +18,7 @@ internal interface Transport {
     suspend fun sendEvent(id: String, credential: String, event: QueuedEvent)
     suspend fun identity(
         id: String, credential: String, operationId: String, associationId: String,
-        externalId: String?
+        externalId: String?, identityToken: String? = null
     ): ServerState
 
     suspend fun liveActivity(id: String, credential: String, request: LiveActivityRequest)
@@ -40,7 +40,7 @@ internal class HttpTransport(
     fun close() = http.close()
 
     private fun registrationInput(id: String, secret: String) = RegistrationInput(
-        projectId, id, secret, SubscribersPlatform.valueOf(platform.name), "0.4.1", metadata.toWire()
+        projectId, id, secret, SubscribersPlatform.valueOf(platform.name), "0.5.0", metadata.toWire()
     )
 
     override fun registrationBody(id: String, secret: String): String =
@@ -62,12 +62,13 @@ internal class HttpTransport(
 
     override suspend fun identity(
         id: String, credential: String, operationId: String, associationId: String,
-        externalId: String?
+        externalId: String?, identityToken: String?
     ): ServerState = http.execute(credential, pathId = id) { api ->
         if (externalId == null) {
             api.detachInstallationIdentity(INSTALLATION_PATH_ID, operationId, LogoutInput(associationId))
         } else {
-            api.linkInstallationIdentity(INSTALLATION_PATH_ID, operationId, LoginInput(associationId, externalId))
+            api.linkInstallationIdentity(INSTALLATION_PATH_ID, operationId,
+                LoginInput(associationId = associationId, externalId = externalId, identityToken = identityToken))
         }
     }.toState()
 

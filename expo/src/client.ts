@@ -120,7 +120,12 @@ export class NotificationDevClient {
   getState = () => this.call<SdkState>('getState');
   getTags = () => this.call<Record<string, TagValue>>('getTags');
   getEmail = () => this.call<EmailSubscription | null>('getEmail');
-  login = (externalId: string) => this.call<void>('login', { externalId });
+  /**
+   * Log in as `externalId`. Pass `identityToken`, a short-lived JWT issued by your server for
+   * this user, when the project uses identity verification.
+   */
+  login = (externalId: string, identityToken?: string) =>
+    this.call<void>('login', identityToken === undefined ? { externalId } : { externalId, identityToken });
   logout = () => this.call<void>('logout');
   setEmail = (address: string, optedIn: boolean) => this.call<void>('setEmail', { address, optedIn });
   removeEmail = () => this.call<void>('removeEmail');

@@ -24,7 +24,7 @@ android {
 }
 
 mavenPublishing {
-    coordinates("dev.notification", "android-sdk", "0.4.1")
+    coordinates("dev.notification", "android-sdk", "0.5.0")
 
     configure(
         AndroidSingleVariantLibrary(

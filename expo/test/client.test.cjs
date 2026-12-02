@@ -193,3 +193,14 @@ test('Live Activity calls reject lossy JSON and retain native unsupported and gr
   f.native.invoke = async () => { throw {code:'INVALID_LIVE_ACTIVITY_GRANT',message:'Grant expired'}; };
   await assert.rejects(f.client.liveActivities.start({activityId:'id',attributes:{},content:{},registrationToken:'g'.repeat(43)}),{code:'INVALID_LIVE_ACTIVITY_GRANT'});
 });
+
+test('login forwards an optional identity token', async () => {
+  const f = fixture();
+  await f.client.initialize();
+  await f.client.login('user-1');
+  await f.client.login('user-1', 'jwt-token');
+  assert.deepEqual(f.calls.slice(1), [
+    ['login', { externalId: 'user-1' }],
+    ['login', { externalId: 'user-1', identityToken: 'jwt-token' }],
+  ]);
+});

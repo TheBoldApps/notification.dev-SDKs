@@ -6,7 +6,7 @@
 
 - Registration returns an installation credential and state. Subsequent calls use bearer authentication; mutations use `Idempotency-Key` and association IDs where specified.
 - State reads and user writes return a unified snapshot. Tags/email belong to the subscriber; push state belongs to the installation.
-- Login uses an unverified external ID. Logout creates a new anonymous association. Stale-association mutations are rejected.
+- Login sends an external ID and an optional `identityToken` (HS256 JWT signed by the customer's server). Without a valid token the login is unverified: it cannot read an existing user's tags or email, and projects in required mode reject it with 403. Logout creates a new anonymous association. Stale-association mutations are rejected.
 - Network failures, HTTP 408/429, and server errors retry with backoff. Event retries retain their IDs and original occurrence time.
 
 ## Push payloads

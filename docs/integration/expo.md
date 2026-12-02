@@ -1,6 +1,6 @@
 # Expo SDK integration
 
-This guide targets SDK release `0.4.1`. Inspect the app's existing notification
+This guide targets SDK release `0.5.0`. Inspect the app's existing notification
 integration before changing startup or callback ownership. Use the public project
 UUID from the dashboard, never a server API key. Configure matching FCM/APNs
 providers in the dashboard or use the `push-provider-setup` skill with MCP
@@ -11,8 +11,8 @@ Canonical source: [this guide](https://github.com/TheBoldApps/notification.dev-S
 The [platform README](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/expo/README.md) covers released installation and usage.
 
 TypeScript API over the **released** notification.dev native SDKs. Android uses
-`dev.notification:android-sdk:0.4.1` from Maven Central. iOS uses the remote
-`NotificationDev` Swift package at exact version `0.4.1`, including its
+`dev.notification:android-sdk:0.5.0` from Maven Central. iOS uses the remote
+`NotificationDev` Swift package at exact version `0.5.0`, including its
 checksum-verified Kotlin core XCFramework. The npm package contains bridge and
 configuration code only, with no native SDK sources or binaries.
 
@@ -114,6 +114,17 @@ Initialization waits for local readiness, not server registration. Methods rejec
 with `SdkException` (`code`, `message`). Tags accept strings, booleans, and finite
 numbers; event properties accept finite JSON. `getState()`, `getTags()`, and
 `getEmail()` read locally; `refresh()` fetches server state.
+
+### Verified login
+
+Requires SDK 0.5.0 or later. If your project uses identity verification, have your server issue a short-lived identity token for the signed-in user (HS256 JWT: `sub` = the external ID, `aud` = your project ID, `exp` ≤ 15 minutes, signed with the project's identity secret) and pass it to login:
+
+```ts
+const token = await api.notificationDevIdentityToken(); // your server endpoint
+await sdk.login("opaque-customer-id", token);
+```
+
+Without a token, login still works while the project's identity verification mode is optional, but the SDK cannot read tags or email of a user that already existed. Server code for common languages: the notification.dev MCP skill reference `identity-verification.md`, or ask your coding agent connected to notification.dev to set it up.
 
 `states` and `pendingOpens` replay their latest snapshots. `notifications` and
 `diagnostics` are live events. Subscriptions share one native event listener and

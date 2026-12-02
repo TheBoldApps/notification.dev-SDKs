@@ -27,6 +27,7 @@ internal class FakeTransport : Transport {
     var userFailure: TransportException? = null
     var readFailure: TransportException? = null
     var identityFailure: TransportException? = null
+    val identityTokens = mutableListOf<String?>()
     var registrationFailure: TransportException? = null
     val registrations = mutableListOf<Pair<String, String>>()
     var registrationTemplate: String? = null
@@ -109,7 +110,8 @@ internal class FakeTransport : Transport {
     }
 
     override suspend fun identity(id: String, credential: String, operationId: String, associationId: String,
-        externalId: String?): ServerState {
+        externalId: String?, identityToken: String?): ServerState {
+        identityTokens.add(identityToken)
         identityFailure?.let { throw it }
         failure?.let { throw it }
         val response = identityResponses.getOrPut(operationId) {
@@ -452,6 +454,44 @@ class EngineTest {
         restarted.login("user")
         assertEquals(setOf(id), transport.identityResponses.keys)
         assertFalse(restarted.state.value.identityChangePending)
+    }
+
+    @Test fun loginSendsIdentityTokenAndRetriesWithTheOriginalToken() = runTest {
+        val (engine, store, transport) = setup()
+        transport.loseLoginResponse = true
+        try {
+            engine.login("user", "token-1")
+            fail()
+        } catch (_: TransportException) { }
+
+        // A restarted app retries the identical request, even when it obtained a newer token.
+        val restarted = Engine(store, transport)
+        restarted.start()
+        restarted.login("user", "token-2")
+        assertEquals(listOf<String?>("token-1", "token-1"), transport.identityTokens)
+        assertEquals("user", restarted.state.value.externalId)
+        assertNull(store.value!!.identity.transition)
+    }
+
+    @Test fun rejectedIdentityTokenClearsThePendingLogin() = runTest {
+        val (engine, store, transport) = setup()
+        transport.identityFailure = TransportException("INVALID_IDENTITY_TOKEN", false, httpStatus = 403)
+        try {
+            engine.login("user", "expired")
+            fail()
+        } catch (_: TransportException) { }
+        assertNull(store.value!!.identity.transition)
+
+        transport.identityFailure = null
+        engine.login("user", "fresh")
+        assertEquals(listOf<String?>("expired", "fresh"), transport.identityTokens)
+        assertEquals("user", engine.state.value.externalId)
+    }
+
+    @Test fun loginWithoutIdentityTokenStaysCompatible() = runTest {
+        val (engine, _, transport) = setup()
+        engine.login("user")
+        assertEquals(listOf<String?>(null), transport.identityTokens)
     }
 
     @Test fun pendingLogoutSurvivesRestartAndReusesItsRequest() = runTest {

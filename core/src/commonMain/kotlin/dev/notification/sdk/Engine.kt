@@ -367,23 +367,25 @@ internal class Engine(
         state.value
     }
 
-    suspend fun login(externalId: String) = network.withLock {
+    suspend fun login(externalId: String, identityToken: String? = null) = network.withLock {
         require(externalId.isNotBlank() && externalId.length <= 255)
+        require(identityToken == null || identityToken.length in 1..4096)
         try {
             register()
             detach()
             val before = mutex.withLock {
                 data = data.copy(
                     identity = data.identity.beginLogin(
-                        externalId
+                        externalId, identityToken
                     )
                 )
                 persist()
 
                 data
             }
+            val login = before.identity.transition as IdentityTransition.Login
             val response = transport.identity(before.installationId, before.credential!!,
-                before.identity.transition!!.id, before.snapshot!!.associationId, externalId)
+                login.id, before.snapshot!!.associationId, externalId, login.identityToken)
             mutex.withLock {
                 validate(response)
                 if (response.user.externalId != externalId) {

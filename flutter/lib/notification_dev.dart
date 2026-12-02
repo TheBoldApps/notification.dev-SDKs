@@ -55,8 +55,13 @@ class NotificationDev {
     return value == null ? null : EmailSubscription.fromJson(value as JsonMap);
   }
 
-  Future<void> login(String externalId) =>
-      _invoke('login', {'externalId': externalId});
+  /// Logs in as [externalId]. Pass [identityToken], a short-lived JWT issued
+  /// by your server for this user, when the project uses identity verification.
+  Future<void> login(String externalId, {String? identityToken}) =>
+      _invoke('login', {
+        'externalId': externalId,
+        'identityToken': ?identityToken,
+      });
 
   /// Hides foreground alerts whose custom data matches every supplied field.
   ///

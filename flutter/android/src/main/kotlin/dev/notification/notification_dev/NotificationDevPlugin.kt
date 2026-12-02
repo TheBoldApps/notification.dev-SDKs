@@ -75,7 +75,7 @@ class NotificationDevPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Ac
                     "getState" -> json.encodeToString(NotificationDev.getState())
                     "getTags" -> json.encodeToString(NotificationDev.getTags())
                     "getEmail" -> json.encodeToString(NotificationDev.getEmail())
-                    "login" -> NotificationDev.login(call.string("externalId"))
+                    "login" -> NotificationDev.login(call.string("externalId"), call.argument<String>("identityToken"))
                     "logout" -> NotificationDev.logout()
                     "setEmail" -> NotificationDev.setEmail(call.string("address"), call.boolean("optedIn"))
                     "removeEmail" -> NotificationDev.removeEmail()

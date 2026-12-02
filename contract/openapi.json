@@ -482,7 +482,7 @@
         "tags": [
           "Native SDK"
         ],
-        "description": "Installation-scoped operation. External IDs are unverified client assertions in v1.",
+        "description": "Installation-scoped operation. Without identityToken, an external ID is an unverified client assertion: the login succeeds only in optional identity verification mode, and the returned tags and email are hidden. With identityToken (an HS256 JWT from the app's server whose sub is externalId and aud is the project ID), the login is verified.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -496,6 +496,12 @@
                   },
                   "externalId": {
                     "$ref": "#/components/schemas/CommonText"
+                  },
+                  "identityToken": {
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "writeOnly": true,
+                    "type": "string"
                   }
                 },
                 "required": [
