@@ -32,7 +32,12 @@ export interface SdkState {
   lastError?: SdkError | null;
   identityChangePending: boolean;
   pushTokenRegistered: boolean;
+  /** Whether the backend verified the current login: none, verified or asserted. */
+  identityVerification?: 'none' | 'verified' | 'asserted' | null;
 }
+
+/** Returns the signed-in user's identity token for an external ID, or null when there is none. */
+export type IdentityTokenProvider = (externalId: string) => Promise<string | null | undefined> | string | null | undefined;
 export interface NotificationPayload {
   version: number;
   deliveryId: string;

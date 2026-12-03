@@ -1,6 +1,8 @@
 package dev.notification.sdk
 
 import kotlinx.coroutines.*
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.flow.collect
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
@@ -27,7 +29,9 @@ class IosBridge @Throws(Exception::class) constructor(
     schedule: (Long) -> Unit,
     diagnostic: (String) -> Unit,
     clearNotifications: () -> Unit,
-    log: (Int, String) -> Unit
+    log: (Int, String) -> Unit,
+    /** Asks the app for an identity token; complete with (token, null) or (null, error message). */
+    private val identityToken: (String, (String?, String?) -> Unit) -> Unit
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val client = CoreClient(
@@ -52,6 +56,18 @@ class IosBridge @Throws(Exception::class) constructor(
     )
 
     fun state(): String = wireJson.encodeToString(client.state.value)
+
+    private suspend fun requestIdentityToken(externalId: String): String? = suspendCancellableCoroutine { continuation ->
+        identityToken(externalId) { token, error ->
+            if (continuation.isActive) {
+                if (error == null) {
+                    continuation.resume(token)
+                } else {
+                    continuation.resumeWithException(IllegalStateException(error))
+                }
+            }
+        }
+    }
 
     fun observe(kind: String, emit: (String) -> Unit): IosCancellation = IosCancellation(scope.launch {
         when (kind) {
@@ -86,6 +102,9 @@ class IosBridge @Throws(Exception::class) constructor(
                     "refresh" -> result = wireJson.encodeToString(client.refresh())
                     "login" -> client.login(string("externalId"), args["identityToken"]?.jsonPrimitive?.contentOrNull)
                     "logout" -> client.logout()
+                    "identityTokenProvider" -> client.setIdentityTokenProvider(
+                        if (bool("enabled")) ::requestIdentityToken else null
+                    )
                     "pushOptIn" -> client.setPushOptedIn(bool("enabled"))
                     "email" -> client.setEmail(string("address"), bool("optedIn"))
                     "removeEmail" -> client.removeEmail()

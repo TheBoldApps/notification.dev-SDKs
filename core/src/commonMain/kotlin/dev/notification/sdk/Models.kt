@@ -36,7 +36,9 @@ data class PushRegistration(
 data class ServerState(
     val installationId: String, val associationId: String, val user: SubscriberState,
     val push: PushSubscription = PushSubscription(),
-    val revision: Long, val updatedAt: String
+    val revision: Long, val updatedAt: String,
+    /** none, verified or asserted; null from backends that predate identity verification. */
+    @EncodeDefault(NEVER) val identityVerification: String? = null
 )
 
 /** Local properties include pending edits. Suppression is always server-owned. */
@@ -68,7 +70,9 @@ data class SdkState(
     val permission: PushPermissionStatus = PushPermissionStatus(),
     val lastError: SdkError? = null,
     val identityChangePending: Boolean = false,
-    val pushTokenRegistered: Boolean = false
+    val pushTokenRegistered: Boolean = false,
+    /** Whether the backend verified the current login: none, verified or asserted. */
+    val identityVerification: String? = null
 )
 
 @Serializable

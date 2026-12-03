@@ -92,6 +92,9 @@ class CoreClient internal constructor(
 
     suspend fun refresh(): SdkState = engine.refresh()
 
+    /** Configure once; the SDK then supplies identity tokens for logins and verifies earlier logins itself. */
+    fun setIdentityTokenProvider(provider: IdentityTokenProvider?) = engine.setIdentityTokenProvider(provider)
+
     suspend fun login(externalId: String, identityToken: String? = null) = presentation.withLock {
         val before = state.value.associationId
         engine.login(externalId, identityToken)

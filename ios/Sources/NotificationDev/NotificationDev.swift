@@ -33,6 +33,7 @@ public final class NotificationDev {
     private var observers: [NSObjectProtocol] = []
     private var diagnosticObservers: [UUID: AsyncStream<SdkError>.Continuation] = [:]
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private var identityTokenProvider: IdentityTokenProvider?
     private var active = true
     private var syncRequested = false
 
@@ -125,6 +126,19 @@ public final class NotificationDev {
             clearNotifications: { Self.clearDeliveredNotifications() },
             log: { _, message in
                 if config.loggingEnabled { NSLog("NotificationDev: %@", message) }
+            },
+            identityToken: { [weak self] externalId, complete in
+                Task { @MainActor in
+                    guard let provider = self?.identityTokenProvider else {
+                        _ = complete(nil, nil)
+                        return
+                    }
+                    do {
+                        _ = complete(try await provider(externalId), nil)
+                    } catch {
+                        _ = complete(nil, String(describing: error))
+                    }
+                }
             }
         )
     }
@@ -174,8 +188,25 @@ public final class NotificationDev {
     public func getTags() -> [String: JSONValue] { state.user.tags }
 
     public func getEmail() -> EmailSubscription? { state.user.email }
-    /// Log in as `externalId`. Pass `identityToken`, a short-lived JWT issued by your server
-    /// for this user, when the project uses identity verification.
+    /// Supply identity tokens for login verification. Set it once after `initialize`; the SDK
+    /// then calls it on every `login`, and verifies devices that logged in earlier without a
+    /// token. Return the signed-in user's ID token from your sign-in provider (or a token from
+    /// your server), or nil when no user is signed in. Pass nil to remove the provider.
+    ///
+    /// ```swift
+    /// sdk.setIdentityTokenProvider { _ in try await Auth.auth().currentUser?.getIDToken() }
+    /// ```
+    public func setIdentityTokenProvider(_ provider: IdentityTokenProvider?) {
+        identityTokenProvider = provider
+        let arguments = provider == nil ? "{\"enabled\":false}" : "{\"enabled\":true}"
+        // Applied before this returns, so a following login already uses the provider.
+        _ = bridge.call(method: "identityTokenProvider", arguments: arguments) { [weak self] _, code, message in
+            if let code { Task { @MainActor in self?.report(SdkError(code: code, message: message ?? code)) } }
+        }
+    }
+
+    /// Log in as `externalId`. With an identity token provider the SDK supplies the token
+    /// itself; `identityToken` overrides it for this login.
     public func login(_ externalId: String, identityToken: String? = nil) async throws {
         communicationIdentityTransition = true
         defer { communicationIdentityTransition = false; publishCommunicationScope() }

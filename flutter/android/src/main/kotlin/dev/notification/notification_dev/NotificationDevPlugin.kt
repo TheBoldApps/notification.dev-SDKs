@@ -77,6 +77,9 @@ class NotificationDevPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Ac
                     "getEmail" -> json.encodeToString(NotificationDev.getEmail())
                     "login" -> NotificationDev.login(call.string("externalId"), call.argument<String>("identityToken"))
                     "logout" -> NotificationDev.logout()
+                    "setIdentityTokenProvider" -> NotificationDev.setIdentityTokenProvider(
+                        if (call.boolean("enabled")) ::requestIdentityToken else null
+                    )
                     "setEmail" -> NotificationDev.setEmail(call.string("address"), call.boolean("optedIn"))
                     "removeEmail" -> NotificationDev.removeEmail()
                     "setEmailOptedIn" -> NotificationDev.setEmailOptedIn(call.boolean("enabled"))
@@ -200,6 +203,28 @@ class NotificationDevPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Ac
     override fun onDetachedFromActivityForConfigChanges() = onDetachedFromActivity()
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) = onAttachedToActivity(binding)
+
+    /** Ask the Dart provider for a token over the method channel. */
+    private suspend fun requestIdentityToken(externalId: String): String? = withContext(Dispatchers.Main.immediate) {
+        // The core SDK times out an unanswered request.
+        suspendCancellableCoroutine { continuation ->
+                channel.invokeMethod("identityToken", mapOf("externalId" to externalId), object : MethodChannel.Result {
+                    override fun success(result: Any?) {
+                        if (continuation.isActive) continuation.resumeWith(Result.success(result as? String))
+                    }
+
+                    override fun error(code: String, message: String?, details: Any?) {
+                        if (continuation.isActive) {
+                            continuation.resumeWith(Result.failure(IllegalStateException(message ?: code)))
+                        }
+                    }
+
+                    override fun notImplemented() {
+                        if (continuation.isActive) continuation.resumeWith(Result.success(null))
+                    }
+                })
+        }
+    }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel.setMethodCallHandler(null)

@@ -1,6 +1,6 @@
 # Flutter SDK integration
 
-This guide targets SDK release `0.5.0`. Inspect the app's existing notification
+This guide targets SDK release `0.6.0`. Inspect the app's existing notification
 integration before changing startup or callback ownership. Use the public project
 UUID from the dashboard, never a server API key. Configure matching FCM/APNs
 providers in the dashboard or use the `push-provider-setup` skill with MCP
@@ -16,7 +16,7 @@ Android/iOS plugin over the native SDKs. Requires Flutter 3.44+, Dart 3.12+, JDK
 
 ```yaml
 dependencies:
-  notification_dev: ^0.5.0
+  notification_dev: ^0.6.0
 ```
 
 Run `flutter pub get`. Android downloads the native SDK from Maven Central; iOS downloads the released Swift package from GitHub. No native SDK checkout or local Gradle composite build is required.
@@ -77,14 +77,20 @@ Initialization waits for local readiness, not server registration. Automatic int
 
 ### Verified login
 
-Requires SDK 0.5.0 or later. If your project uses identity verification, have your server issue a short-lived identity token for the signed-in user (HS256 JWT: `sub` = the external ID, `aud` = your project ID, `exp` ≤ 15 minutes, signed with the project's identity secret) and pass it to login:
+Requires SDK 0.6.0 or later. Give the SDK an identity token provider that returns the signed-in user's ID token from your sign-in provider (Firebase Authentication, Auth0, Amazon Cognito, Clerk, Supabase, Sign in with Google or Apple, or any OpenID Connect provider):
 
 ```dart
-final token = await api.notificationDevIdentityToken(); // your server endpoint
-await sdk.login('opaque-customer-id', identityToken: token);
+await sdk.setIdentityTokenProvider(
+  (_) => FirebaseAuth.instance.currentUser?.getIdToken(), // Firebase; or your provider's ID token
+);
+await sdk.login(FirebaseAuth.instance.currentUser!.uid);
 ```
 
-Without a token, login still works while the project's identity verification mode is optional, but the SDK cannot read tags or email of a user that already existed. Server code for common languages: the notification.dev MCP skill reference `identity-verification.md`, or ask your coding agent connected to notification.dev to set it up.
+Set the provider once, after initialization. The SDK calls it on every `login`, and also verifies devices that logged in earlier without a token (app versions before this one, or before the project used verification) on their next sync, so no other code is needed when the project later requires verified logins. Return `null` when no user is signed in. The external ID you log in with must be the user ID the token is for (for Firebase, the UID). Connect the provider in the dashboard under **Settings → Login security**, or ask a coding agent connected to notification.dev; that page also shows this snippet and can test a token.
+
+Without a sign-in provider, return a token your server signs with the project's identity secret instead (HS256 JWT: `sub` = the external ID, `aud` = your project ID, `exp` ≤ 15 minutes). Server code for common languages is in the notification.dev MCP skill reference `identity-verification.md`.
+
+Without a provider, login still works while the project's identity verification mode is optional, but the SDK cannot read or change the tags, email or events of a user that already existed.
 
 `getState()`, `getTags()`, and `getEmail()` read local values; `refresh()` fetches server state. Tags accept strings, booleans, and finite numbers; event properties accept JSON. Failures throw `SdkException`. Cancel stream subscriptions when finished.
 

@@ -8,12 +8,25 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.concurrent.Volatile
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 
 internal const val APP_OPENED_EVENT = "notification_dev.app_opened"
 
 internal const val RETENTION = 7 * 24 * 60 * 60 * 1000L
+
+/** Returns the signed-in user's identity token for an external ID, or null when there is none. */
+typealias IdentityTokenProvider = suspend (externalId: String) -> String?
+
+// A provider that returned no usable token, or a token the backend rejected, is asked again after this.
+internal const val IDENTITY_VERIFICATION_RETRY = 60 * 60 * 1000L
+
+// A provider that threw (for example offline) is asked again sooner.
+internal const val IDENTITY_PROVIDER_RETRY = 5 * 60 * 1000L
+
+internal const val IDENTITY_PROVIDER_TIMEOUT = 30_000L
 
 internal class Engine(
     private val store: StateStore,
@@ -31,6 +44,10 @@ internal class Engine(
     private var refreshRequested = true
     private var foreground = false
     private var pendingAppOpen = false
+    @Volatile
+    private var identityTokenProvider: IdentityTokenProvider? = null
+    @Volatile
+    private var verificationRetryAt = 0L
     private val mutableState = MutableStateFlow(SdkState())
     private val mutableOpens = MutableStateFlow<List<NotificationOpen>>(emptyList())
     val state = mutableState.asStateFlow()
@@ -147,7 +164,8 @@ internal class Engine(
                 visible?.push?.registration?.takeIf { it.status == local.status && it.errorCode == local.errorCode } ?: local
             } ?: visible?.push?.registration ?: PushRegistration(),
             lastError = lastError,
-            identityChangePending = data.identity.isPending
+            identityChangePending = data.identity.isPending,
+            identityVerification = visible?.identityVerification
         )
         mutableOpens.value = if (!data.identity.isLoggingOut && !data.credentialRevoked) data.opens else emptyList()
     }
@@ -217,6 +235,96 @@ internal class Engine(
             pendingAppOpen = false
         } else {
             report("QUEUE_FULL")
+        }
+    }
+
+    /**
+     * With a provider, login() fetches the token itself, and logins made without a
+     * token (older app versions, or before the project used verification) are
+     * verified on the next synchronization.
+     */
+    fun setIdentityTokenProvider(provider: IdentityTokenProvider?) {
+        identityTokenProvider = provider
+        verificationRetryAt = 0
+
+        if (provider != null) {
+            wake()
+        }
+    }
+
+    private suspend fun provideToken(provider: IdentityTokenProvider, externalId: String): String? {
+        var answered = false
+        val token = try {
+            withTimeoutOrNull(IDENTITY_PROVIDER_TIMEOUT) {
+                provider(externalId).also { answered = true }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.error("Identity token provider failed", e)
+            throw SdkException(SdkError("IDENTITY_TOKEN_PROVIDER_FAILED", "The identity token provider failed"), e)
+        }
+        if (!answered) {
+            throw SdkException(SdkError("IDENTITY_TOKEN_PROVIDER_FAILED", "The identity token provider did not answer"))
+        }
+
+        return token?.takeIf { it.isNotBlank() && it.length <= 4096 }
+    }
+
+    /** Writes rejected only because this login is unverified wait for verification instead of being dropped. */
+    private fun TransportException.awaitingVerification(): TransportException? {
+        if (code != "IDENTITY_VERIFICATION_REQUIRED" || identityTokenProvider == null) {
+            return null
+        }
+        verificationRetryAt = 0
+
+        return TransportException(code, true, 30_000, httpStatus)
+    }
+
+    private suspend fun verifyIdentity() {
+        val (before, provider) = mutex.withLock {
+            val snapshot = data.snapshot
+            val provider = identityTokenProvider
+            if (provider == null || snapshot == null || data.credentialRevoked || data.identity.isPending ||
+                snapshot.user.externalId == null || snapshot.identityVerification !in setOf("none", "asserted") ||
+                now() < verificationRetryAt) {
+                return
+            }
+            verificationRetryAt = now() + IDENTITY_VERIFICATION_RETRY
+
+            data to provider
+        }
+        val snapshot = before.snapshot!!
+        val token = try {
+            provideToken(provider, snapshot.user.externalId!!)
+        } catch (e: SdkException) {
+            mutex.withLock {
+                verificationRetryAt = now() + IDENTITY_PROVIDER_RETRY
+                report(e.error.code)
+            }
+
+            return
+        } ?: return
+        val response = try {
+            transport.verifyIdentity(before.installationId, before.credential!!, newId(), snapshot.associationId, token)
+        } catch (e: TransportException) {
+            if (e.retryable || e.isUnauthorized()) {
+                mutex.withLock { verificationRetryAt = 0 }
+                throw e
+            }
+            // For example a token for a different user; ask the provider again later.
+            mutex.withLock { report(e.code) }
+
+            return
+        }
+        mutex.withLock {
+            if (data.identity.isPending || data.snapshot?.associationId != response.associationId) {
+                return
+            }
+            if (response.revision >= data.snapshot!!.revision) {
+                accept(response)
+            }
+            persist()
         }
     }
 
@@ -367,9 +475,21 @@ internal class Engine(
         state.value
     }
 
-    suspend fun login(externalId: String, identityToken: String? = null) = network.withLock {
+    suspend fun login(externalId: String, identityToken: String? = null) {
         require(externalId.isNotBlank() && externalId.length <= 255)
         require(identityToken == null || identityToken.length in 1..4096)
+        // A pending login for this user is retried with the token it was started with.
+        val provider = mutex.withLock {
+            identityTokenProvider.takeIf {
+                (data.identity.transition as? IdentityTransition.Login)?.externalId != externalId
+            }
+        }
+        val token = identityToken ?: provider?.let { provideToken(it, externalId) }
+
+        network.withLock { link(externalId, token) }
+    }
+
+    private suspend fun link(externalId: String, identityToken: String?) {
         try {
             register()
             detach()
@@ -576,6 +696,7 @@ internal class Engine(
                 persist()
             }
         } catch (e: TransportException) {
+            e.awaitingVerification()?.let { throw it }
             if (e.retryable || e.isUnauthorized()) {
                 throw e
             }
@@ -616,6 +737,7 @@ internal class Engine(
                 }
             }
         } catch (e: TransportException) {
+            e.awaitingVerification()?.let { throw it }
             if (e.retryable || e.isUnauthorized()) {
                 throw e
             }
@@ -655,7 +777,8 @@ internal class Engine(
             try {
                 transport.sendEvent(before.installationId, before.credential!!, event)
             } catch (e: TransportException) {
-                if (e.retryable || e.isUnauthorized()) {
+                e.awaitingVerification()?.let { throw it }
+            if (e.retryable || e.isUnauthorized()) {
                     throw e
                 }
                 mutex.withLock { report(e.code) }
@@ -684,6 +807,7 @@ internal class Engine(
             if (mutex.withLock { data.identity.isLoggingIn }) {
                 return@withLock SyncResult.Done
             }
+            verifyIdentity()
             if (mutex.withLock { data.routingMetadataPending }) syncPush()
             syncLiveActivities()
             syncPush()

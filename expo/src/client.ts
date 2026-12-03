@@ -1,4 +1,4 @@
-import type { LiveActivityCapabilities, LiveActivityConfiguration, LiveActivityStart, LiveActivityState, EmailSubscription, EventMap, JsonObject, PushPermissionResult, PushPermissionStatus, SdkState, Subscription, TagValue } from './types';
+import type { IdentityTokenProvider, LiveActivityCapabilities, LiveActivityConfiguration, LiveActivityStart, LiveActivityState, EmailSubscription, EventMap, JsonObject, PushPermissionResult, PushPermissionStatus, SdkState, Subscription, TagValue } from './types';
 
 export interface NativeBridge {
   invoke(method: string, argumentsJson: string): Promise<string | null>;
@@ -42,6 +42,8 @@ export class NotificationDevClient {
   private nativeSubscription?: Subscription;
   private listeners = new Map<keyof EventMap, Set<(value: never) => void>>();
   private latest = new Map<keyof EventMap, unknown>();
+  private identityTokenProvider?: IdentityTokenProvider;
+  private tokenSubscription?: Subscription;
 
   readonly liveActivities = new LiveActivitiesClient(
     (method, args) => this.call(method, args),
@@ -121,8 +123,42 @@ export class NotificationDevClient {
   getTags = () => this.call<Record<string, TagValue>>('getTags');
   getEmail = () => this.call<EmailSubscription | null>('getEmail');
   /**
-   * Log in as `externalId`. Pass `identityToken`, a short-lived JWT issued by your server for
-   * this user, when the project uses identity verification.
+   * Supply identity tokens for login verification. Await it once after `initialize()`; the SDK
+   * then calls the provider on every `login`, and verifies devices that logged in earlier without
+   * a token. Return the signed-in user's ID token from your sign-in provider (or a token from your
+   * server), or null when no user is signed in. Pass null to remove the provider.
+   */
+  setIdentityTokenProvider = async (provider: IdentityTokenProvider | null): Promise<void> => {
+    if (provider !== null && typeof provider !== 'function') {
+      throw new SdkException('INVALID_ARGUMENT', 'Provide a function or null');
+    }
+    this.identityTokenProvider = provider ?? undefined;
+    if (provider && !this.tokenSubscription) {
+      this.tokenSubscription = this.native.addListener('onEvent', event => {
+        if ((event.name as string) === 'identityTokenRequest') void this.answerTokenRequest(JSON.parse(event.json));
+      });
+    } else if (!provider) {
+      this.tokenSubscription?.remove();
+      this.tokenSubscription = undefined;
+    }
+    await this.call<void>('setIdentityTokenProvider', { enabled: provider !== null });
+  };
+
+  private async answerTokenRequest(request: { requestId: string; externalId: string }) {
+    let answer: JsonObject;
+    try {
+      const token = await this.identityTokenProvider?.(request.externalId);
+      answer = { requestId: request.requestId, token: typeof token === 'string' && token ? token : null };
+    } catch (error) {
+      answer = { requestId: request.requestId, error: error instanceof Error ? error.message : 'Identity token provider failed' };
+    }
+    // The native request times out on its own if this answer cannot be delivered.
+    await this.call<void>('resolveIdentityToken', answer).catch(() => undefined);
+  }
+
+  /**
+   * Log in as `externalId`. With an identity token provider the SDK supplies the token itself;
+   * `identityToken` overrides it for this login.
    */
   login = (externalId: string, identityToken?: string) =>
     this.call<void>('login', identityToken === undefined ? { externalId } : { externalId, identityToken });

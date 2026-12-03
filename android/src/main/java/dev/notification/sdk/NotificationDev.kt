@@ -61,8 +61,24 @@ object NotificationDev {
     suspend fun refresh(): SdkState = ready().engine.refresh()
 
     /**
-     * Log in as [externalId]. Pass [identityToken], a short-lived JWT issued by your server for
-     * this user, when the project uses identity verification.
+     * Supply identity tokens for login verification. Set it once after [initialize]; the SDK then
+     * calls it on every [login], and verifies devices that logged in earlier without a token.
+     * Return the signed-in user's ID token from your sign-in provider (or a token from your
+     * server), or null when no user is signed in. null removes the provider.
+     *
+     * ```
+     * NotificationDev.setIdentityTokenProvider { _ ->
+     *     Firebase.auth.currentUser?.getIdToken(false)?.await()?.token
+     * }
+     * ```
+     */
+    fun setIdentityTokenProvider(provider: IdentityTokenProvider?) {
+        requireClient().engine.setIdentityTokenProvider(provider)
+    }
+
+    /**
+     * Log in as [externalId]. With an identity token provider the SDK supplies the token itself;
+     * [identityToken] overrides it for this login.
      */
     suspend fun login(externalId: String, identityToken: String? = null) {
         foregroundSuppression = null

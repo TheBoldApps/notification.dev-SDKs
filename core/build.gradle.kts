@@ -77,7 +77,7 @@ kotlin {
 }
 
 mavenPublishing {
-    coordinates("dev.notification", "sdk-core", "0.5.0")
+    coordinates("dev.notification", "sdk-core", "0.6.0")
 }
 
 // AGP derives baseline-profile directories from Kotlin source roots.

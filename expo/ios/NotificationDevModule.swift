@@ -10,6 +10,7 @@ public final class NotificationDevModule: Module, @unchecked Sendable {
   private var observers: [Task<Void, Never>] = []
   private var diagnosticObserver: NSObjectProtocol?
   private var calls: [UUID: Task<Void, Never>] = [:]
+  private var tokenRequests: [String: CheckedContinuation<String?, Error>] = [:]
 
   public func definition() -> ModuleDefinition {
     Name("NotificationDev")
@@ -73,6 +74,26 @@ public final class NotificationDevModule: Module, @unchecked Sendable {
       if case .string(let value) = args["identityToken"] { identityToken = value }
       try await sdk.login(string("externalId"), identityToken: identityToken)
     case "logout": try await sdk.logout()
+    case "setIdentityTokenProvider":
+      if try boolean("enabled") {
+        sdk.setIdentityTokenProvider { [weak self] externalId in
+          guard let self else { return nil }
+          return try await self.requestIdentityToken(externalId)
+        }
+      } else {
+        sdk.setIdentityTokenProvider(nil)
+      }
+    case "resolveIdentityToken":
+      if let continuation = tokenRequests.removeValue(forKey: try string("requestId")) {
+        if case .string(let error) = args["error"] {
+          continuation.resume(throwing: NSError(
+            domain: "NotificationDev", code: 1, userInfo: [NSLocalizedDescriptionKey: error]))
+        } else if case .string(let token) = args["token"] {
+          continuation.resume(returning: token)
+        } else {
+          continuation.resume(returning: nil)
+        }
+      }
     case "setEmail": try await sdk.setEmail(string("address"), optedIn: boolean("optedIn"))
     case "removeEmail": try await sdk.removeEmail()
     case "setEmailOptedIn": try await sdk.setEmailOptedIn(boolean("enabled"))
@@ -181,6 +202,23 @@ public final class NotificationDevModule: Module, @unchecked Sendable {
   private func report(_ error: Error) {
     let failure = failureDetails(error)
     if let value = try? encode(["code": failure.code, "message": failure.message]) { emit("diagnostics", value) }
+  }
+
+  /// Ask the JavaScript provider for a token; it answers through resolveIdentityToken.
+  @MainActor
+  private func requestIdentityToken(_ externalId: String) async throws -> String? {
+    let id = UUID().uuidString
+    let request = try encode(["requestId": id, "externalId": externalId])
+    return try await withCheckedThrowingContinuation { continuation in
+      tokenRequests[id] = continuation
+      emit("identityTokenRequest", request)
+      Task { @MainActor [weak self] in
+        try? await Task.sleep(nanoseconds: 30_000_000_000)
+        self?.tokenRequests.removeValue(forKey: id)?.resume(throwing: NSError(
+          domain: "NotificationDev", code: 2,
+          userInfo: [NSLocalizedDescriptionKey: "The identity token provider did not answer"]))
+      }
+    }
   }
 
   private func emit(_ name: String, _ json: String) { sendEvent("onEvent", ["name": name, "json": json]) }

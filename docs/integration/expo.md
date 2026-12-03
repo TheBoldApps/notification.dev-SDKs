@@ -1,6 +1,6 @@
 # Expo SDK integration
 
-This guide targets SDK release `0.5.0`. Inspect the app's existing notification
+This guide targets SDK release `0.6.0`. Inspect the app's existing notification
 integration before changing startup or callback ownership. Use the public project
 UUID from the dashboard, never a server API key. Configure matching FCM/APNs
 providers in the dashboard or use the `push-provider-setup` skill with MCP
@@ -11,8 +11,8 @@ Canonical source: [this guide](https://github.com/TheBoldApps/notification.dev-S
 The [platform README](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/expo/README.md) covers released installation and usage.
 
 TypeScript API over the **released** notification.dev native SDKs. Android uses
-`dev.notification:android-sdk:0.5.0` from Maven Central. iOS uses the remote
-`NotificationDev` Swift package at exact version `0.5.0`, including its
+`dev.notification:android-sdk:0.6.0` from Maven Central. iOS uses the remote
+`NotificationDev` Swift package at exact version `0.6.0`, including its
 checksum-verified Kotlin core XCFramework. The npm package contains bridge and
 configuration code only, with no native SDK sources or binaries.
 
@@ -117,14 +117,20 @@ numbers; event properties accept finite JSON. `getState()`, `getTags()`, and
 
 ### Verified login
 
-Requires SDK 0.5.0 or later. If your project uses identity verification, have your server issue a short-lived identity token for the signed-in user (HS256 JWT: `sub` = the external ID, `aud` = your project ID, `exp` ≤ 15 minutes, signed with the project's identity secret) and pass it to login:
+Requires SDK 0.6.0 or later. Give the SDK an identity token provider that returns the signed-in user's ID token from your sign-in provider (Firebase Authentication, Auth0, Amazon Cognito, Clerk, Supabase, Sign in with Google or Apple, or any OpenID Connect provider):
 
 ```ts
-const token = await api.notificationDevIdentityToken(); // your server endpoint
-await sdk.login("opaque-customer-id", token);
+await sdk.setIdentityTokenProvider(
+  async () => (await auth().currentUser?.getIdToken()) ?? null, // Firebase; or your provider's ID token
+);
+await sdk.login(auth().currentUser!.uid);
 ```
 
-Without a token, login still works while the project's identity verification mode is optional, but the SDK cannot read tags or email of a user that already existed. Server code for common languages: the notification.dev MCP skill reference `identity-verification.md`, or ask your coding agent connected to notification.dev to set it up.
+Set the provider once, after initialization. The SDK calls it on every `login`, and also verifies devices that logged in earlier without a token (app versions before this one, or before the project used verification) on their next sync, so no other code is needed when the project later requires verified logins. Return `null` when no user is signed in. The external ID you log in with must be the user ID the token is for (for Firebase, the UID). Connect the provider in the dashboard under **Settings → Login security**, or ask a coding agent connected to notification.dev; that page also shows this snippet and can test a token.
+
+Without a sign-in provider, return a token your server signs with the project's identity secret instead (HS256 JWT: `sub` = the external ID, `aud` = your project ID, `exp` ≤ 15 minutes). Server code for common languages is in the notification.dev MCP skill reference `identity-verification.md`.
+
+Without a provider, login still works while the project's identity verification mode is optional, but the SDK cannot read or change the tags, email or events of a user that already existed.
 
 `states` and `pendingOpens` replay their latest snapshots. `notifications` and
 `diagnostics` are live events. Subscriptions share one native event listener and

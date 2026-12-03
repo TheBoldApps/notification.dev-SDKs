@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- Update native Android and Swift dependencies to 0.6.0.
+- Add `setIdentityTokenProvider`: set it once and the SDK fetches an identity token for every `login`, and verifies devices that logged in earlier without one, so requiring verified logins needs no further app code. Return the signed-in user's ID token from your sign-in provider (Firebase Authentication, Auth0, Cognito, Clerk, Supabase, Sign in with Google or Apple, any OpenID Connect provider) or a token from your server.
+- Keep user, push and event changes rejected with `IDENTITY_VERIFICATION_REQUIRED` and deliver them after verification, when a provider is set.
+- Expose `identityVerification` (`none`, `verified`, `asserted`) in the SDK state.
+
 ## 0.5.0
 
 - Update native Android and Swift dependencies to 0.5.0.

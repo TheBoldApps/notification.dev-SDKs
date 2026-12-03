@@ -106,6 +106,7 @@ final class BridgeTests: XCTestCase {
     private var saved: String?
     private var diagnostics: [String] = []
     private var clears = 0
+    private var tokenRequests: [String] = []
 
     private func bridge(
         loadFailure: Bool = false, saveFailure: Bool = false,
@@ -124,7 +125,11 @@ final class BridgeTests: XCTestCase {
                 saved = state
                 return nil
             }, wake: {}, schedule: { _ in }, diagnostic: { [self] in diagnostics.append($0) },
-            clearNotifications: { [self] in clears += 1 }, log: { _, _ in })
+            clearNotifications: { [self] in clears += 1 }, log: { _, _ in },
+            identityToken: { [self] externalId, complete in
+                tokenRequests.append(externalId)
+                _ = complete(nil, "signed out")
+            })
     }
 
     @discardableResult
@@ -173,6 +178,27 @@ final class BridgeTests: XCTestCase {
         try await call(restored, "start")
         XCTAssertEqual(try state(restored).user, try state(client).user)
         XCTAssertEqual(try state(restored).installationId, installation)
+    }
+
+    func testIdentityTokenProviderIsAskedAcrossTheBridge() async throws {
+        let client = try bridge()
+        defer { client.close() }
+        try await call(client, "start")
+        try await call(client, "identityTokenProvider", "{\"enabled\":true}")
+        do {
+            try await call(client, "login", "{\"externalId\":\"user-1\"}")
+            XCTFail("Expected the provider failure")
+        } catch let error as SdkError {
+            XCTAssertEqual(error.code, "IDENTITY_TOKEN_PROVIDER_FAILED")
+        }
+        XCTAssertEqual(tokenRequests, ["user-1"])
+        XCTAssertNil(try state(client).identityVerification)
+
+        // Without a provider, login no longer asks the app.
+        try await call(client, "identityTokenProvider", "{\"enabled\":false}")
+        tokenRequests = []
+        _ = try? await call(client, "login", "{\"externalId\":\"user-1\"}")
+        XCTAssertEqual(tokenRequests, [])
     }
 
     func testStorageFailureAndValidationAreSwiftErrors() async throws {

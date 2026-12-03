@@ -21,6 +21,11 @@ internal interface Transport {
         externalId: String?, identityToken: String? = null
     ): ServerState
 
+    /** Verify the current login with an identity token, without logging in again. */
+    suspend fun verifyIdentity(
+        id: String, credential: String, operationId: String, associationId: String, identityToken: String
+    ): ServerState = throw TransportException("UNSUPPORTED", false)
+
     suspend fun liveActivity(id: String, credential: String, request: LiveActivityRequest)
 
     suspend fun push(id: String, credential: String, request: PushRequest)
@@ -40,7 +45,7 @@ internal class HttpTransport(
     fun close() = http.close()
 
     private fun registrationInput(id: String, secret: String) = RegistrationInput(
-        projectId, id, secret, SubscribersPlatform.valueOf(platform.name), "0.5.0", metadata.toWire()
+        projectId, id, secret, SubscribersPlatform.valueOf(platform.name), "0.6.0", metadata.toWire()
     )
 
     override fun registrationBody(id: String, secret: String): String =
@@ -70,6 +75,13 @@ internal class HttpTransport(
             api.linkInstallationIdentity(INSTALLATION_PATH_ID, operationId,
                 LoginInput(associationId = associationId, externalId = externalId, identityToken = identityToken))
         }
+    }.toState()
+
+    override suspend fun verifyIdentity(
+        id: String, credential: String, operationId: String, associationId: String, identityToken: String
+    ): ServerState = http.execute(credential, pathId = id) { api ->
+        api.verifyInstallationIdentity(INSTALLATION_PATH_ID, operationId,
+            VerifyIdentityInput(associationId = associationId, identityToken = identityToken))
     }.toState()
 
     override suspend fun push(id: String, credential: String, request: PushRequest) {
@@ -173,7 +185,8 @@ private fun dev.notification.sdk.generated.model.ServerState.toState() = ServerS
     push = PushSubscription(push.optedIn, push.tokenRegistered, push.permission,
         push.registration?.let { PushRegistration(it.status, it.errorCode, it.updatedAt) } ?: PushRegistration()),
     revision = revision,
-    updatedAt = updatedAt
+    updatedAt = updatedAt,
+    identityVerification = identityVerification
 )
 
 internal fun retryAfterMillis(value: String?, now: Long = currentTimeMillis()): Long {

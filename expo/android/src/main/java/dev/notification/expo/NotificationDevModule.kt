@@ -16,6 +16,7 @@ class NotificationDevModule : Module() {
     private var observing = false
     private var initialized = false
     private val json = Json { encodeDefaults = true }
+    private val tokenRequests = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<String?>>()
 
     override fun definition() = ModuleDefinition {
         Name("NotificationDev")
@@ -68,6 +69,18 @@ class NotificationDevModule : Module() {
             "getEmail" -> return json.encodeToString(NotificationDev.getEmail())
             "login" -> NotificationDev.login(string("externalId"), args["identityToken"]?.jsonPrimitive?.contentOrNull)
             "logout" -> NotificationDev.logout()
+            "setIdentityTokenProvider" -> NotificationDev.setIdentityTokenProvider(
+                if (boolean("enabled")) ::requestIdentityToken else null
+            )
+            "resolveIdentityToken" -> {
+                val request = tokenRequests.remove(string("requestId"))
+                val error = args["error"]?.jsonPrimitive?.contentOrNull
+                if (error != null) {
+                    request?.completeExceptionally(IllegalStateException(error))
+                } else {
+                    request?.complete(args["token"]?.jsonPrimitive?.contentOrNull)
+                }
+            }
             "setEmail" -> NotificationDev.setEmail(string("address"), boolean("optedIn"))
             "removeEmail" -> NotificationDev.removeEmail()
             "setEmailOptedIn" -> NotificationDev.setEmailOptedIn(boolean("enabled"))
@@ -139,6 +152,27 @@ class NotificationDevModule : Module() {
             launch { NotificationDev.notifications.collect { emit("notifications", json.encodeToString(it)) } }
             launch { NotificationDev.diagnostics.collect { emit("diagnostics", json.encodeToString(it)) } }
             emit("liveActivities", "[]")
+        }
+    }
+
+    /** Ask the JavaScript provider for a token; it answers through resolveIdentityToken. */
+    private suspend fun requestIdentityToken(externalId: String): String? {
+        val id = java.util.UUID.randomUUID().toString()
+        val response = CompletableDeferred<String?>()
+        tokenRequests[id] = response
+
+        try {
+            withContext(Dispatchers.Main.immediate) {
+                emit("identityTokenRequest", json.encodeToString(buildJsonObject {
+                    put("requestId", id)
+                    put("externalId", externalId)
+                }))
+            }
+
+            // The core SDK times out an unanswered request.
+            return response.await()
+        } finally {
+            tokenRequests.remove(id)
         }
     }
 

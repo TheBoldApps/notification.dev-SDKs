@@ -125,6 +125,7 @@ public final class NotificationDevPlugin: NSObject, @preconcurrency FlutterPlugi
 {
     private var streams: [String: NativeStream] = [:]
     private var channels: [FlutterEventChannel] = []
+    private var methods: FlutterMethodChannel?
     private var initialized = false
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private lazy var notificationDelegate = NotificationDelegateForwarder(
@@ -136,6 +137,7 @@ public final class NotificationDevPlugin: NSObject, @preconcurrency FlutterPlugi
         let instance = NotificationDevPlugin()
         let channel = FlutterMethodChannel(name: "dev.notification/sdk", binaryMessenger: registrar.messenger())
         registrar.addMethodCallDelegate(instance, channel: channel)
+        instance.methods = channel
         registrar.addApplicationDelegate(instance)
         instance.appDelegate = UIApplication.shared.delegate as? (NSObjectProtocol & UNUserNotificationCenterDelegate)
         for name in ["states", "pendingOpens", "notifications", "diagnostics", "liveActivities"] {
@@ -182,6 +184,23 @@ public final class NotificationDevPlugin: NSObject, @preconcurrency FlutterPlugi
         return super.responds(to: selector)
     }
 
+    /// Ask the Dart provider for a token over the method channel.
+    @MainActor
+    private func requestIdentityToken(_ externalId: String) async throws -> String? {
+        guard let methods else { return nil }
+        return try await withCheckedThrowingContinuation { continuation in
+            methods.invokeMethod("identityToken", arguments: ["externalId": externalId]) { value in
+                if let error = value as? FlutterError {
+                    continuation.resume(throwing: NSError(
+                        domain: "NotificationDev", code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: error.message ?? error.code]))
+                } else {
+                    continuation.resume(returning: value as? String)
+                }
+            }
+        }
+    }
+
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         let id = UUID()
         tasks[id] = Task {
@@ -221,6 +240,16 @@ public final class NotificationDevPlugin: NSObject, @preconcurrency FlutterPlugi
                     result(nil)
                 case "logout":
                     try await sdk.logout()
+                    result(nil)
+                case "setIdentityTokenProvider":
+                    if try boolean(arguments, "enabled") {
+                        sdk.setIdentityTokenProvider { [weak self] externalId in
+                            guard let self else { return nil }
+                            return try await self.requestIdentityToken(externalId)
+                        }
+                    } else {
+                        sdk.setIdentityTokenProvider(nil)
+                    }
                     result(nil)
                 case "setEmail":
                     try await sdk.setEmail(try string(arguments, "address"), optedIn: boolean(arguments, "optedIn"))

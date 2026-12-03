@@ -47,7 +47,7 @@ class GeneratedApiTest {
             assertEquals(registration, transport.register("installation", "secret"))
             val body = server.next("POST", "/v1/sdk/installations", "installation", null).bodyJson()
             assertEquals(
-                wireJson.parseToJsonElement("""{"projectId":"project","installationId":"installation","registrationSecret":"secret","platform":"android","sdkVersion":"0.5.0","metadata":{"appVersion":"1.2","locale":"en"}}"""),
+                wireJson.parseToJsonElement("""{"projectId":"project","installationId":"installation","registrationSecret":"secret","platform":"android","sdkVersion":"0.6.0","metadata":{"appVersion":"1.2","locale":"en"}}"""),
                 body
             )
 
@@ -67,6 +67,13 @@ class GeneratedApiTest {
             assertEquals(
                 wireJson.parseToJsonElement("""{"associationId":"association","externalId":"customer","identityToken":"jwt"}"""),
                 server.next("POST", "/v1/sdk/installations/installation/login", "verified-login").bodyJson()
+            )
+
+            server.replyState()
+            transport.verifyIdentity("installation", "credential", "verify", "association", "provider-jwt")
+            assertEquals(
+                wireJson.parseToJsonElement("""{"associationId":"association","identityToken":"provider-jwt"}"""),
+                server.next("POST", "/v1/sdk/installations/installation/verify-identity", "verify").bodyJson()
             )
 
             server.replyState()
@@ -98,7 +105,8 @@ class GeneratedApiTest {
                 )),
                 PushSubscription(permission = "future_permission"),
                 revision = 9007199254740991L,
-                updatedAt = "2026-09-24T00:00:00Z"
+                updatedAt = "2026-09-24T00:00:00Z",
+                identityVerification = "asserted"
             )
             server.enqueue(MockResponse().setBody(wireJson.encodeToString(expected)))
 

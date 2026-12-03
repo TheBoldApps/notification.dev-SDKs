@@ -28,6 +28,8 @@ internal class FakeTransport : Transport {
     var readFailure: TransportException? = null
     var identityFailure: TransportException? = null
     val identityTokens = mutableListOf<String?>()
+    val verifications = mutableListOf<String>()
+    var verifyFailure: TransportException? = null
     var registrationFailure: TransportException? = null
     val registrations = mutableListOf<Pair<String, String>>()
     var registrationTemplate: String? = null
@@ -117,6 +119,7 @@ internal class FakeTransport : Transport {
         val response = identityResponses.getOrPut(operationId) {
             snapshot = snapshot.copy(associationId = "association:$operationId",
                 user = if (externalId == null) SubscriberState("anonymous:$operationId") else snapshot.user.copy(externalId = externalId),
+                identityVerification = if (externalId != null && identityToken != null) "verified" else "none",
                 revision = snapshot.revision + 1)
             snapshot
         }
@@ -126,6 +129,17 @@ internal class FakeTransport : Transport {
         }
 
         return response
+    }
+
+    override suspend fun verifyIdentity(
+        id: String, credential: String, operationId: String, associationId: String, identityToken: String
+    ): ServerState {
+        verifications.add(identityToken)
+        verifyFailure?.let { throw it }
+        failure?.let { throw it }
+        snapshot = snapshot.copy(identityVerification = "verified", revision = snapshot.revision + 1)
+
+        return snapshot
     }
 
     override suspend fun push(id: String, credential: String, request: PushRequest) {
@@ -492,6 +506,120 @@ class EngineTest {
         val (engine, _, transport) = setup()
         engine.login("user")
         assertEquals(listOf<String?>(null), transport.identityTokens)
+    }
+
+    @Test fun loginGetsItsTokenFromTheProvider() = runTest {
+        val (engine, _, transport) = setup()
+        engine.setIdentityTokenProvider { "provided:$it" }
+        engine.login("user")
+        engine.logout()
+        engine.login("other", "explicit")
+        // Logout sends no token.
+        assertEquals(listOf<String?>("provided:user", null, "explicit"), transport.identityTokens)
+        assertEquals("verified", engine.state.value.identityVerification)
+    }
+
+    @Test fun failingProviderFailsTheLoginWithoutContactingTheBackend() = runTest {
+        val (engine, store, transport) = setup()
+        engine.setIdentityTokenProvider { throw IllegalStateException("offline") }
+        val error = assertFailsWith<SdkException> { engine.login("user") }
+        assertEquals("IDENTITY_TOKEN_PROVIDER_FAILED", error.error.code)
+        assertTrue(transport.identityTokens.isEmpty())
+        assertNull(store.value!!.identity.transition)
+    }
+
+    @Test fun unansweredProviderTimesOut() = runTest {
+        val (engine, _, transport) = setup()
+        engine.setIdentityTokenProvider { kotlinx.coroutines.awaitCancellation() }
+        val error = assertFailsWith<SdkException> { engine.login("user") }
+        assertEquals("IDENTITY_TOKEN_PROVIDER_FAILED", error.error.code)
+        assertTrue(transport.identityTokens.isEmpty())
+    }
+
+    @Test fun syncVerifiesALoginMadeWithoutATokenOnce() = runTest {
+        val (engine, _, transport) = setup()
+        engine.login("user")
+        assertEquals("none", engine.state.value.identityVerification)
+
+        // An app update adds the provider; the next sync proves the same user without a new login.
+        val asked = mutableListOf<String>()
+        engine.setIdentityTokenProvider { asked.add(it); "token:$it" }
+        engine.sync()
+        assertEquals(listOf("user"), asked)
+        assertEquals(listOf("token:user"), transport.verifications)
+        assertEquals("verified", engine.state.value.identityVerification)
+        assertEquals("user", engine.state.value.externalId)
+
+        engine.sync()
+        assertEquals(1, transport.verifications.size)
+    }
+
+    @Test fun verificationWaitsWhenTheProviderHasNoTokenOrTheBackendRejectsIt() = runTest {
+        var clock = 1_000_000L
+        val store = MemoryStore()
+        val transport = FakeTransport()
+        val engine = Engine(store, transport, now = { clock })
+        engine.start()
+        engine.login("user")
+        var token: String? = null
+        engine.setIdentityTokenProvider { token }
+
+        engine.sync()
+        engine.sync()
+        assertTrue(transport.verifications.isEmpty())
+
+        clock += IDENTITY_VERIFICATION_RETRY
+        token = "someone-else"
+        transport.verifyFailure = TransportException("INVALID_IDENTITY_TOKEN", false, httpStatus = 403)
+        engine.sync()
+        assertEquals(listOf("someone-else"), transport.verifications)
+        assertEquals("INVALID_IDENTITY_TOKEN", engine.state.value.lastError?.code)
+        engine.sync()
+        assertEquals(1, transport.verifications.size)
+
+        clock += IDENTITY_VERIFICATION_RETRY
+        token = "right"
+        transport.verifyFailure = null
+        engine.sync()
+        assertEquals("verified", engine.state.value.identityVerification)
+    }
+
+    @Test fun anonymousInstallationsAreNeverVerified() = runTest {
+        val (engine, _, transport) = setup()
+        engine.setIdentityTokenProvider { "token" }
+        engine.sync()
+        assertTrue(transport.verifications.isEmpty())
+    }
+
+    @Test fun writesRejectedForAnUnverifiedLoginWaitForVerification() = runTest {
+        val (engine, store, transport) = setup()
+        engine.login("user")
+        transport.verifyFailure = TransportException("NETWORK", true)
+        engine.setIdentityTokenProvider { "token" }
+        transport.userFailure = TransportException("IDENTITY_VERIFICATION_REQUIRED", false, httpStatus = 403)
+        engine.setTags(mapOf("plan" to JsonPrimitive("paid")))
+
+        assertIs<SyncResult.Retry>(engine.sync())
+        transport.verifyFailure = null
+        assertIs<SyncResult.Retry>(engine.sync())
+        assertFalse(store.value!!.user.blocked)
+
+        // Verified now; the kept edit is delivered.
+        transport.userFailure = null
+        engine.sync()
+        assertEquals("verified", engine.state.value.identityVerification)
+        assertEquals(mapOf("plan" to JsonPrimitive("paid")), transport.snapshot.user.tags)
+        assertFalse(engine.state.value.hasPendingChanges)
+    }
+
+    @Test fun withoutAProviderUnverifiedWritesAreRejectedAsBefore() = runTest {
+        val (engine, store, transport) = setup()
+        engine.login("user")
+        transport.userFailure = TransportException("IDENTITY_VERIFICATION_REQUIRED", false, httpStatus = 403)
+        engine.setTags(mapOf("plan" to JsonPrimitive("paid")))
+
+        assertEquals(SyncResult.Done, engine.sync())
+        assertTrue(store.value!!.user.blocked)
     }
 
     @Test fun pendingLogoutSurvivesRestartAndReusesItsRequest() = runTest {

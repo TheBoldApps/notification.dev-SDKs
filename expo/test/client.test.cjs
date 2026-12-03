@@ -204,3 +204,27 @@ test('login forwards an optional identity token', async () => {
     ['login', { externalId: 'user-1', identityToken: 'jwt-token' }],
   ]);
 });
+
+test('identity token provider answers native token requests', async () => {
+  const f = fixture();
+  await f.client.initialize();
+  const asked = [];
+  await f.client.setIdentityTokenProvider(async (externalId) => { asked.push(externalId); return `token:${externalId}`; });
+  f.emit('identityTokenRequest', { requestId: 'r1', externalId: 'user-1' });
+  await new Promise((resolve) => setImmediate(resolve));
+  f.client.setIdentityTokenProvider(() => { throw new Error('signed out'); });
+  await new Promise((resolve) => setImmediate(resolve));
+  f.emit('identityTokenRequest', { requestId: 'r2', externalId: 'user-2' });
+  await new Promise((resolve) => setImmediate(resolve));
+  await f.client.setIdentityTokenProvider(null);
+  assert.deepEqual(asked, ['user-1']);
+  assert.deepEqual(f.calls.slice(1), [
+    ['setIdentityTokenProvider', { enabled: true }],
+    ['resolveIdentityToken', { requestId: 'r1', token: 'token:user-1' }],
+    ['setIdentityTokenProvider', { enabled: true }],
+    ['resolveIdentityToken', { requestId: 'r2', error: 'signed out' }],
+    ['setIdentityTokenProvider', { enabled: false }],
+  ]);
+  assert.equal(f.attached(), 0);
+  await assert.rejects(f.client.setIdentityTokenProvider('token'), { code: 'INVALID_ARGUMENT' });
+});

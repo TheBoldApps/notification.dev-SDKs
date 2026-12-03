@@ -22,7 +22,7 @@ then add to the app module:
 
 ```kotlin
 dependencies {
-    implementation("dev.notification:android-sdk:0.5.0")
+    implementation("dev.notification:android-sdk:0.6.0")
 }
 ```
 
@@ -49,7 +49,8 @@ NotificationDev.initialize(this, SdkConfig(
 Call suspending methods from a coroutine:
 
 ```kotlin
-NotificationDev.login("opaque-customer-id") // add identityToken = from your server when identity verification is on
+NotificationDev.setIdentityTokenProvider { _ -> Firebase.auth.currentUser?.getIdToken(false)?.await()?.token } // verified logins, see the integration guide
+NotificationDev.login("opaque-customer-id")
 NotificationDev.setTags(mapOf("plan" to "premium"))
 NotificationDev.setEmail("customer@example.com", optedIn = true)
 NotificationDev.setPushOptedIn(true)

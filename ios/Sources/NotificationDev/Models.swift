@@ -76,6 +76,9 @@ public struct PushPermissionStatus: Codable, Equatable, Sendable {
     public let areNotificationsEnabled: Bool
 }
 
+/// Returns the signed-in user's identity token for an external ID, or nil when there is none.
+public typealias IdentityTokenProvider = @MainActor (String) async throws -> String?
+
 public struct SdkState: Codable, Equatable, Sendable {
     public let availability: Availability
     public let user: UserProperties
@@ -91,6 +94,8 @@ public struct SdkState: Codable, Equatable, Sendable {
     public let lastError: SdkError?
     public let identityChangePending: Bool
     public let pushTokenRegistered: Bool
+    /// Whether the backend verified the current login: "none", "verified" or "asserted".
+    public internal(set) var identityVerification: String?
 }
 
 public struct NotificationPayload: Codable, Equatable, Sendable {

@@ -482,7 +482,7 @@
         "tags": [
           "Native SDK"
         ],
-        "description": "Installation-scoped operation. Without identityToken, an external ID is an unverified client assertion: the login succeeds only in optional identity verification mode, and the returned tags and email are hidden. With identityToken (an HS256 JWT from the app's server whose sub is externalId and aud is the project ID), the login is verified.",
+        "description": "Installation-scoped operation. Without identityToken, an external ID is an unverified client assertion: the login succeeds only in optional identity verification mode, and an existing user's tags and email are hidden. With identityToken (the signed-in user's ID token from the project's connected sign-in provider, or an HS256 JWT from the app's server whose sub is externalId and aud is the project ID), the login is verified.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -632,6 +632,191 @@
             }
           },
           "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommonErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommonErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sdk/installations/{installationId}/verify-identity": {
+      "post": {
+        "operationId": "verifyInstallationIdentity",
+        "tags": [
+          "Native SDK"
+        ],
+        "description": "Installation-scoped operation. Verifies the installation's current login with an identityToken for its externalId, without logging in again: the installation then sees the user's tags and email and may write in required mode. SDKs call this automatically when an identity token provider is configured and the state's identityVerification is none or asserted.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "title": "VerifyIdentityInput",
+                "type": "object",
+                "properties": {
+                  "associationId": {
+                    "$ref": "#/components/schemas/CommonId"
+                  },
+                  "identityToken": {
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "writeOnly": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "associationId",
+                  "identityToken"
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/CommonId"
+            },
+            "in": "path",
+            "name": "installationId",
+            "required": true
+          },
+          {
+            "schema": {
+              "minLength": 1,
+              "maxLength": 255,
+              "type": "string"
+            },
+            "in": "header",
+            "name": "idempotency-key",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "installationCredential": []
+          }
+        ],
+        "x-permission": null,
+        "x-roles": [],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommonErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommonErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommonErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommonErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommonErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommonErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommonErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommonErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommonErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
             "description": "Default Response",
             "content": {
               "application/json": {
@@ -1956,6 +2141,10 @@
           },
           "push": {
             "$ref": "#/components/schemas/Push"
+          },
+          "identityVerification": {
+            "description": "none, verified or asserted. verified: the current login carried a valid identity token. asserted: an unverified login joined an existing user, whose tags and email are hidden. none: anonymous, or logged in without a token. SDKs with an identity token provider verify none and asserted logins automatically.",
+            "type": "string"
           },
           "revision": {
             "minimum": 1,

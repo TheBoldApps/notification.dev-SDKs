@@ -1,6 +1,11 @@
+import 'dart:async';
 import 'dart:collection';
 
 typedef JsonMap = Map<String, Object?>;
+
+/// Returns the signed-in user's identity token for an external ID, or `null`
+/// when there is none.
+typedef IdentityTokenProvider = FutureOr<String?> Function(String externalId);
 
 /// Only public configuration is persisted for native background startup.
 class SdkConfig {
@@ -151,7 +156,8 @@ class SdkState {
           ? null
           : SdkException.fromJson(json['lastError'] as JsonMap),
       identityChangePending = json['identityChangePending'] as bool? ?? false,
-      pushTokenRegistered = json['pushTokenRegistered'] as bool? ?? false;
+      pushTokenRegistered = json['pushTokenRegistered'] as bool? ?? false,
+      identityVerification = json['identityVerification'] as String?;
 
   final Availability availability;
   final UserProperties user;
@@ -169,6 +175,10 @@ class SdkState {
   final SdkException? lastError;
   final bool identityChangePending;
   final bool pushTokenRegistered;
+
+  /// Whether the backend verified the current login: `none`, `verified` or
+  /// `asserted`; `null` before the first synchronization.
+  final String? identityVerification;
 }
 
 class NotificationPayload {

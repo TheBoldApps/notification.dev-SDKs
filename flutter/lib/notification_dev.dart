@@ -55,13 +55,45 @@ class NotificationDev {
     return value == null ? null : EmailSubscription.fromJson(value as JsonMap);
   }
 
-  /// Logs in as [externalId]. Pass [identityToken], a short-lived JWT issued
-  /// by your server for this user, when the project uses identity verification.
-  Future<void> login(String externalId, {String? identityToken}) =>
-      _invoke('login', {
-        'externalId': externalId,
-        'identityToken': ?identityToken,
-      });
+  /// Supplies identity tokens for login verification.
+  ///
+  /// Await it once after [initialize]; the SDK then calls [provider] on every
+  /// [login], and verifies devices that logged in earlier without a token.
+  /// Return the signed-in user's ID token from your sign-in provider (or a
+  /// token from your server), or `null` when no user is signed in. Pass `null`
+  /// to remove the provider.
+  ///
+  /// ```dart
+  /// await sdk.setIdentityTokenProvider(
+  ///   (_) => FirebaseAuth.instance.currentUser?.getIdToken(),
+  /// );
+  /// ```
+  Future<void> setIdentityTokenProvider(IdentityTokenProvider? provider) {
+    _methods.setMethodCallHandler(
+      provider == null
+          ? null
+          : (call) async {
+              if (call.method != 'identityToken') {
+                throw MissingPluginException();
+              }
+
+              final token = await provider(
+                (call.arguments as Map)['externalId'] as String,
+              );
+
+              return token == null || token.isEmpty ? null : token;
+            },
+    );
+
+    return _invoke('setIdentityTokenProvider', {'enabled': provider != null});
+  }
+
+  /// Logs in as [externalId]. With an identity token provider the SDK supplies
+  /// the token itself; [identityToken] overrides it for this login.
+  Future<void> login(String externalId, {String? identityToken}) => _invoke(
+    'login',
+    {'externalId': externalId, 'identityToken': ?identityToken},
+  );
 
   /// Hides foreground alerts whose custom data matches every supplied field.
   ///

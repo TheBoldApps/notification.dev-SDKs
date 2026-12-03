@@ -151,6 +151,33 @@ void main() {
     ]);
   });
 
+  test('identity token provider answers native token requests', () async {
+    Future<Object?> askToken(String externalId) async {
+      final reply = await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(
+          MethodCall('identityToken', {'externalId': externalId}),
+        ),
+        null,
+      );
+
+      return channel.codec.decodeEnvelope(reply!);
+    }
+
+    await sdk.setIdentityTokenProvider(
+      (externalId) async => 'token:$externalId',
+    );
+    expect(calls.last.method, 'setIdentityTokenProvider');
+    expect(calls.last.arguments, {'enabled': true});
+    expect(await askToken('customer'), 'token:customer');
+
+    await sdk.setIdentityTokenProvider((_) => throw StateError('signed out'));
+    await expectLater(askToken('customer'), throwsA(isA<PlatformException>()));
+
+    await sdk.setIdentityTokenProvider(null);
+    expect(calls.last.arguments, {'enabled': false});
+  });
+
   test(
     'events preserve recursive JSON and return the native event ID',
     () async {
