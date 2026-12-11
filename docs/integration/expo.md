@@ -1,6 +1,6 @@
 # Expo SDK integration
 
-This guide targets SDK release `0.6.0`. Inspect the app's existing notification
+This guide targets SDK release `0.7.0`. Inspect the app's existing notification
 integration before changing startup or callback ownership. Use the public project
 UUID from the dashboard, never a server API key. Configure matching FCM/APNs
 providers in the dashboard or use the `push-provider-setup` skill with MCP
@@ -11,8 +11,8 @@ Canonical source: [this guide](https://github.com/TheBoldApps/notification.dev-S
 The [platform README](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/expo/README.md) covers released installation and usage.
 
 TypeScript API over the **released** notification.dev native SDKs. Android uses
-`dev.notification:android-sdk:0.6.0` from Maven Central. iOS uses the remote
-`NotificationDev` Swift package at exact version `0.6.0`, including its
+`dev.notification:android-sdk:0.7.0` from Maven Central. iOS uses the remote
+`NotificationDev` Swift package at exact version `0.7.0`, including its
 checksum-verified Kotlin core XCFramework. The npm package contains bridge and
 configuration code only, with no native SDK sources or binaries.
 
@@ -60,7 +60,7 @@ file and Gradle plugin. Direct FCM/APNs tokens are used, without Expo Push Servi
 
 The plugin adds native startup configuration, notification permission, a default
 Android icon, push entitlements, an iOS Notification Service Extension target
-(see [Notification buttons](#notification-buttons-unreleased)), and an idempotent
+(see [Notification buttons](#notification-buttons)), and an idempotent
 CocoaPods post-install hook.
 React Native attaches the **remote Swift package** to the bridge; the hook
 registers its release in the app workspace without linking the static product
@@ -87,7 +87,10 @@ in generated native directories; keep customizations in plugins.
 Configuration is baked into the native app and applies on every process startup,
 before JavaScript, including background Firebase startup. Change it with a new
 native build; OTA JavaScript cannot switch projects/API hosts. Clear development
-app data when changing projects or API hosts.
+app data when changing projects or API hosts. On Android 17 and later, an app
+that talks to a backend on your local network (for example `allowHttp` with a
+LAN address) needs the local network permission; if it is denied, SDK requests
+time out.
 
 ## Use
 
@@ -177,9 +180,9 @@ non-repeatable actions, deduplicate by `interactionId` in your routing layer.
 If handling fails, the open stays pending; retry through your app's retry flow or
 restart the observer. A new snapshot is not guaranteed immediately.
 
-## Notification buttons (unreleased)
+## Notification buttons
 
-A push can carry up to 4 buttons (`actions`). iOS shows all 4; Android shows
+Requires SDK 0.7.0 or later. A push can carry up to 4 buttons (`actions`). iOS shows all 4; Android shows
 the first 3, so put the most important buttons first. The native SDKs show the
 buttons and record every tap with its button id; there is no category or
 channel setup in the app. Each button is typed as `NotificationAction`

@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
+- Update native Android and Swift dependencies to 0.7.0.
 - Notification buttons: `NotificationPayload.actions` (`NotificationAction`), `NotificationOpen.actionId`, `.action` and `.deepLink` (the button's deep link, else the notification's).
-- Add `NotificationDev.onBackgroundAction`: runs a top-level `@pragma('vm:entry-point')` Dart function for buttons with `opensApp: false`, in a headless Flutter engine, without opening the app. iOS apps call `NotificationDevPlugin.setPluginRegistrantCallback` to use other plugins there. Requires the matching unreleased native SDKs.
+- Add `NotificationDev.onBackgroundAction`: runs a top-level `@pragma('vm:entry-point')` Dart function for buttons with `opensApp: false`, in a headless Flutter engine, without opening the app. iOS apps call `NotificationDevPlugin.setPluginRegistrantCallback` to use other plugins there. Requires native SDKs 0.7.0.
 
 ## 0.6.0
 

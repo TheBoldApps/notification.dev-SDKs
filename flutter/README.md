@@ -19,7 +19,7 @@ server API key.
 
 ```yaml
 dependencies:
-  notification_dev: ^0.6.0
+  notification_dev: ^0.7.0
 ```
 
 Run `flutter pub get`. Android downloads the native SDK from Maven Central; iOS downloads the released Swift package from GitHub. No native SDK checkout or local Gradle composite build is required.
@@ -102,7 +102,7 @@ Buttons that open the app arrive in `pendingOpens` with `actionId` set;
 `opensApp: false`, register a top-level `@pragma('vm:entry-point')` function with
 `NotificationDev.onBackgroundAction(handler)` in `main()`. It runs in a separate
 background isolate within about 9 s (Android) or 25 s (iOS) of the tap. See
-[Notification buttons](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/docs/integration/flutter.md#notification-buttons-unreleased)
+[Notification buttons](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/docs/integration/flutter.md#notification-buttons)
 for the iOS plugin registrant line, time limits and a Firebase example.
 
 ## Manual integration

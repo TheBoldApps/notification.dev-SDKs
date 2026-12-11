@@ -2732,7 +2732,7 @@
           "actions": {
             "minItems": 1,
             "maxItems": 4,
-            "description": "Notification buttons with unique IDs. iOS shows up to 4; Android shows the first 3. Requires the next SDK release; older SDKs show no buttons.",
+            "description": "Notification buttons with unique IDs. iOS shows up to 4; Android shows the first 3. Requires SDK 0.7.0 or later; older SDKs show no buttons.",
             "type": "array",
             "items": {
               "additionalProperties": false,

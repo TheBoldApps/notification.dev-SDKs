@@ -130,9 +130,9 @@ requests with `NotificationService.owns(request)` to `super`, and route other
 requests to that provider's extension helper. Forward the expiry callback only
 to the helper handling the current request.
 
-## Notification buttons (unreleased)
+## Notification buttons
 
-Payloads can carry up to four `actions`, each with an `id`, a localized `title`,
+Requires SDK 0.7.0 or later. Payloads can carry up to four `actions`, each with an `id`, a localized `title`,
 an optional `deepLink`, and `opensApp` (default `true`), `destructive` and
 `requiresUnlock` flags. See the
 [actions fixture](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/contract/notification.actions.example.json).

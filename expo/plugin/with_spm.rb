@@ -4,7 +4,7 @@ require 'xcodeproj'
 # package with the app workspace too, without linking the static product twice.
 module NotificationDevExpo
   URL = 'https://github.com/TheBoldApps/notification.dev-SDKs.git'.freeze
-  VERSION = '0.6.0'.freeze
+  VERSION = '0.7.0'.freeze
   # Created by the config plugin (withNotificationDev.js); must match NSE_TARGET there.
   EXTENSION_TARGET = 'NotificationDevNotificationService'.freeze
   EXTENSION_PRODUCT = 'NotificationDevServiceExtension'.freeze

@@ -1,6 +1,6 @@
 # iOS SDK integration
 
-This guide targets SDK release `0.6.0`. Inspect the app's existing notification
+This guide targets SDK release `0.7.0`. Inspect the app's existing notification
 integration before changing startup or callback ownership. Use the public project
 UUID from the dashboard, never a server API key. Configure matching FCM/APNs
 providers in the dashboard or use the `push-provider-setup` skill with MCP
@@ -15,13 +15,13 @@ Swift API for iOS 15+, using direct APNs. Installing a published release require
 ## Install with Swift Package Manager
 
 In Xcode, choose **File > Add Package Dependencies**, enter
-`https://github.com/TheBoldApps/notification.dev-SDKs`, select version `0.6.0`,
+`https://github.com/TheBoldApps/notification.dev-SDKs`, select version `0.7.0`,
 and add the `NotificationDev` product to your app target.
 
 For another Swift package, declare:
 
 ```swift
-.package(url: "https://github.com/TheBoldApps/notification.dev-SDKs", exact: "0.6.0")
+.package(url: "https://github.com/TheBoldApps/notification.dev-SDKs", exact: "0.7.0")
 ```
 
 Add `.product(name: "NotificationDev", package: "notification.dev-SDKs")` to
@@ -118,9 +118,9 @@ non-repeatable actions, deduplicate by `interactionId` in your routing layer.
 If handling fails, the open stays pending; retry through your app's retry flow or
 restart the observer. A new snapshot is not guaranteed immediately.
 
-## Notification buttons (unreleased)
+## Notification buttons
 
-A push can carry up to 4 buttons (`actions`). The SDK registers a notification
+Requires SDK 0.7.0 or later. A push can carry up to 4 buttons (`actions`). The SDK registers a notification
 category for each set of buttons and handles taps in `handleResponse(_:)`; there
 is no category setup in the app. Your own categories are kept: the SDK only adds
 and prunes ids that start with `ndev.`, which is reserved.

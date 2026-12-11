@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
+- Update native Android and Swift dependencies to 0.7.0.
 - Add notification buttons: `NotificationPayload.actions` (`NotificationAction`), `NotificationOpen.actionId` for buttons that open the app, and `NotificationActionEvent`.
 - Add `NotificationDev.onBackgroundAction(handler)` for buttons that don't open the app. Call it at the top level of `index.js`. Android runs it with Headless JS (`NotificationDevBackgroundActionService`, task `NotificationDevBackgroundAction`); iOS buffers the tap until JavaScript registers the handler.
 - The config plugin now adds an iOS Notification Service Extension target (`NotificationDevNotificationService`), so buttons and images work on background notifications. Opt out with `iosNotificationServiceExtension: false`; it is skipped by default next to `onesignal-expo-plugin`.

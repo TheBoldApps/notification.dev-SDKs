@@ -1,6 +1,6 @@
 # Android SDK integration
 
-This guide targets SDK release `0.6.0`. Inspect the app's existing notification
+This guide targets SDK release `0.7.0`. Inspect the app's existing notification
 integration before changing startup or callback ownership. Use the public project
 UUID from the dashboard, never a server API key. Configure matching FCM/APNs
 providers in the dashboard or use the `push-provider-setup` skill with MCP
@@ -19,7 +19,7 @@ then add to the app module:
 
 ```kotlin
 dependencies {
-    implementation("dev.notification:android-sdk:0.6.0")
+    implementation("dev.notification:android-sdk:0.7.0")
 }
 ```
 
@@ -136,9 +136,9 @@ non-repeatable actions, deduplicate by `interactionId` in your routing layer.
 If handling fails, the open stays pending; retry through your app's retry flow or
 restart the observer. A new snapshot is not guaranteed immediately.
 
-## Notification buttons (unreleased)
+## Notification buttons
 
-A push can carry up to 4 buttons (`actions`). Android displays at most 3, so the
+Requires SDK 0.7.0 or later. A push can carry up to 4 buttons (`actions`). Android displays at most 3, so the
 SDK adds only the first 3; put the most important buttons first. Button labels
 arrive already translated. Buttons need no extra setup beyond the launcher
 Activity forwarding above.
@@ -188,7 +188,9 @@ Activity forwarding above.
   tap is recorded before it runs, and the whole tap has about 9 seconds; the
   handler is then cancelled and `BACKGROUND_ACTION_TIMEOUT` is emitted on
   `diagnostics` (`BACKGROUND_ACTION_FAILED` when it throws,
-  `BACKGROUND_ACTION_UNHANDLED` when no handler is registered). For network
+  `BACKGROUND_ACTION_UNHANDLED` when no handler is registered). Keep it short:
+  while it runs, Android may hold back other broadcasts to the app, including
+  incoming pushes. For network
   calls or anything longer, enqueue WorkManager work from the handler. Pass
   `null` to `onBackgroundAction` to remove the handler.
 
