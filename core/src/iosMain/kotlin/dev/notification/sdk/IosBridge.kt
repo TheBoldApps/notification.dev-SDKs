@@ -138,6 +138,14 @@ class IosBridge @Throws(Exception::class) constructor(
 
                         result = accepted.toString()
                     }
+                    // Args: {"payload": <notification_dev object>, "actionId": "<id>"}. Result: the recorded
+                    // NotificationActionEvent JSON, or null when undecodable, unknown, ineligible or a repeat.
+                    "action" -> {
+                        val payload = client.decodeNotification(args.getValue("payload").toString())
+                        val event = payload?.let { client.action(it, string("actionId")) }
+
+                        result = if (event == null) "null" else wireJson.encodeToString(event)
+                    }
                     else -> error("Unknown bridge method")
                 }
 

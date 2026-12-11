@@ -20,6 +20,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.net.toUri
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import java.security.KeyStore
@@ -39,6 +40,8 @@ internal class NotificationPresenter(
     companion object {
         const val EXTRA_PAYLOAD = "dev.notification.sdk.payload"
         const val EXTRA_SIGNATURE = "dev.notification.sdk.signature"
+        /** Present only on button intents; the tapped [NotificationAction.id]. */
+        const val EXTRA_ACTION_ID = "dev.notification.sdk.action_id"
         const val TAG = "notification.dev:"
     }
 
@@ -56,11 +59,14 @@ internal class NotificationPresenter(
         }.generateKey()
     }
 
-    private fun sign(value: String): ByteArray =
-        Mac.getInstance("HmacSHA256").apply { init(signingKey) }.doFinal(value.toByteArray())
+    private val signer = IntentSigner { signingKey }
 
-    fun verify(value: String, signature: String): Boolean = runCatching {
-        MessageDigest.isEqual(sign(value), Base64.decode(signature, Base64.NO_WRAP))
+    private fun sign(raw: String, actionId: String? = null): String =
+        Base64.encodeToString(signer.sign(raw, actionId), Base64.NO_WRAP)
+
+    /** Verifies a body-tap ([actionId] null) or button intent signature. */
+    fun verify(raw: String, signature: String, actionId: String? = null): Boolean = runCatching {
+        signer.verify(raw, actionId, Base64.decode(signature, Base64.NO_WRAP))
     }.getOrDefault(false)
 
     fun createChannel() {
@@ -93,7 +99,7 @@ internal class NotificationPresenter(
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         intent.data = Uri.Builder().scheme("notification-dev").authority("open").appendPath(payload.deliveryId).build()
         intent.putExtra(EXTRA_PAYLOAD, raw)
-        intent.putExtra(EXTRA_SIGNATURE, Base64.encodeToString(sign(raw), Base64.NO_WRAP))
+        intent.putExtra(EXTRA_SIGNATURE, sign(raw))
         val pending = PendingIntent.getActivity(
             context,
             0,
@@ -105,6 +111,7 @@ internal class NotificationPresenter(
             .setStyle(NotificationCompat.BigTextStyle().bigText(payload.body)).setAutoCancel(true)
             .setTimeoutAfter((payload.expiresAt - System.currentTimeMillis()).coerceAtLeast(1))
             .setContentIntent(pending).setOnlyAlertOnce(true)
+        for (spec in notificationActionSpecs(payload)) builder.addAction(action(raw, spec))
         payload.android?.groupKey?.let { builder.setGroup(it) }
         val communication = payload.communication?.takeIf { it.isValid() }
         if (communication != null) {
@@ -139,6 +146,35 @@ internal class NotificationPresenter(
                 .setContentIntent(pending).setOnlyAlertOnce(true).build()
             manager.notify(TAG + "group:" + payload.associationId + ":" + group, 0, notification)
         }
+    }
+
+    private fun action(raw: String, spec: NotificationActionSpec): NotificationCompat.Action {
+        val intent = if (spec.action.opensApp) {
+            // Activity launch, not a receiver trampoline: Android 12+ blocks activity starts from receivers.
+            checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName)).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+        } else {
+            Intent(context, NotificationActionReceiver::class.java).setPackage(context.packageName)
+        }
+        intent.data = spec.uri.toUri()
+        intent.putExtra(EXTRA_PAYLOAD, raw).putExtra(EXTRA_SIGNATURE, sign(raw, spec.action.id))
+            .putExtra(EXTRA_ACTION_ID, spec.action.id)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val pending = if (spec.action.opensApp) {
+            PendingIntent.getActivity(context, spec.requestCode, intent, flags)
+        } else {
+            PendingIntent.getBroadcast(context, spec.requestCode, intent, flags)
+        }
+        return NotificationCompat.Action.Builder(null as IconCompat?, spec.action.title, pending)
+            .setShowsUserInterface(spec.action.opensApp)
+            .setAuthenticationRequired(spec.authenticationRequired)
+            .build()
+    }
+
+    /** Removes a delivery's notification; button taps do not auto-cancel it. */
+    fun cancel(payload: NotificationPayload) {
+        NotificationManagerCompat.from(context).cancel(notificationTag(payload), 0)
     }
 
     private fun conversationShortcut(
@@ -219,6 +255,39 @@ internal class NotificationPresenter(
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.activeNotifications.filter { it.tag?.startsWith(TAG) == true }.forEach { manager.cancel(it.tag, it.id) }
     }
+}
+
+/** Android displays at most 3 notification actions; later buttons are not added. */
+internal const val MAX_ANDROID_ACTIONS = 3
+
+internal data class NotificationActionSpec(
+    val action: NotificationAction,
+    /** Distinct per delivery and button, so PendingIntents never replace each other. */
+    val uri: String,
+    val requestCode: Int,
+    val authenticationRequired: Boolean
+)
+
+internal fun notificationActionSpecs(payload: NotificationPayload): List<NotificationActionSpec> =
+    payload.actions.take(MAX_ANDROID_ACTIONS).map { action ->
+        // Delivery and action ids are opaque; encode them as single path segments.
+        val path = listOf(payload.deliveryId, action.id).joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8") }
+        val authority = if (action.opensApp) "open" else "action"
+        NotificationActionSpec(action, "notification-dev://$authority/$path",
+            "${payload.deliveryId}/${action.id}".hashCode(), action.requiresUnlock)
+    }
+
+/**
+ * HMAC over the encoded payload. Button intents also cover the action id, separated by a NUL that
+ * compact JSON cannot contain, so a body-tap signature never authenticates a button and vice versa.
+ */
+internal class IntentSigner(private val key: () -> SecretKey) {
+    fun sign(raw: String, actionId: String? = null): ByteArray =
+        Mac.getInstance("HmacSHA256").apply { init(key()) }
+            .doFinal((if (actionId == null) raw else "$raw\u0000$actionId").toByteArray())
+
+    fun verify(raw: String, actionId: String?, signature: ByteArray): Boolean =
+        MessageDigest.isEqual(sign(raw, actionId), signature)
 }
 
 internal fun notificationTag(payload: NotificationPayload): String = NotificationPresenter.TAG +

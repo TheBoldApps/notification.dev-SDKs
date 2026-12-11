@@ -151,4 +151,135 @@ class NotificationOpenReliabilityTest {
         assertTrue(engine.opens.value.isEmpty())
         assertTrue(store.value!!.events.none { it.event is Event.Interaction })
     }
+
+    private suspend fun actionEngine(
+        store: MemoryStore = MemoryStore(), transport: FakeTransport = FakeTransport(),
+        diagnostics: MutableList<SdkError> = mutableListOf()
+    ): Pair<Engine, NotificationPayload> {
+        val engine = Engine(store, transport, now = { 100L }, diagnostic = diagnostics::add)
+        engine.start()
+        engine.sync()
+        val payload = NotificationPayload(deliveryId = "controlled",
+            associationId = engine.state.value.associationId!!, expiresAt = 10_000, title = "Title", body = "Body",
+            actions = listOf(
+                NotificationAction("view", "View", deepLink = "example://view"),
+                NotificationAction("archive", "Archive", opensApp = false)
+            ))
+
+        return engine to payload
+    }
+
+    @Test fun foregroundActionQueuesOnlyAnActionAndAPendingOpenBesideTheBodyTap() = runTest {
+        val store = MemoryStore()
+        val transport = FakeTransport()
+        val (engine, payload) = actionEngine(store, transport)
+
+        assertTrue(engine.open(payload))
+        val event = engine.action(payload, "view")
+
+        assertEquals(NotificationActionEvent("view", "controlled", payload, 100L), event)
+        assertEquals(listOf("open:controlled" to null, "action:controlled:view" to "view"),
+            engine.opens.value.map { it.interactionId to it.actionId })
+        assertEquals(listOf("action:controlled:view", "opened:controlled"), store.value!!.events.map { it.id })
+        assertEquals(Event.Interaction("controlled", "action", 100L, "view"), store.value!!.events.first().event)
+
+        assertNull(engine.action(payload, "view"), "A repeated tap on the same button is recorded once")
+        assertEquals(2, engine.opens.value.size)
+        engine.acknowledgeOpen("action:controlled:view")
+        assertEquals("open:controlled", engine.opens.value.single().interactionId)
+        assertNull(engine.action(payload, "view"), "Acknowledging routing must not allow a second record")
+
+        engine.sync()
+        assertEquals(listOf("action:controlled:view", "opened:controlled"), transport.events.map { it.id })
+    }
+
+    @Test fun backgroundActionOnlyRecordsTheTap() = runTest {
+        val store = MemoryStore()
+        val (engine, payload) = actionEngine(store)
+
+        val event = engine.action(payload, "archive")!!
+
+        assertEquals("archive", event.actionId)
+        assertEquals("controlled", event.deliveryId)
+        assertTrue(engine.opens.value.isEmpty())
+        assertEquals(listOf("action:controlled:archive"), store.value!!.events.map { it.id })
+        assertNotNull(engine.action(payload, "view"), "Different buttons of one delivery are distinct taps")
+        assertEquals(listOf("action:controlled:archive", "action:controlled:view"),
+            store.value!!.events.map { it.id }.sorted())
+    }
+
+    @Test fun actionDeduplicationSurvivesRestart() = runTest {
+        val store = MemoryStore()
+        val transport = FakeTransport()
+        val (engine, payload) = actionEngine(store, transport)
+        assertNotNull(engine.action(payload, "archive"))
+        engine.sync()
+
+        val restarted = Engine(store, transport, now = { 100L })
+        restarted.start()
+
+        assertNull(restarted.action(payload, "archive"))
+        assertEquals(1, transport.events.size)
+    }
+
+    @Test fun unknownOrIneligibleActionsAreReportedAndNotRecorded() = runTest {
+        val store = MemoryStore()
+        val diagnostics = mutableListOf<SdkError>()
+        val (engine, payload) = actionEngine(store, diagnostics = diagnostics)
+
+        for ((invalid, code) in listOf(
+            payload to "NOTIFICATION_ACTION_UNKNOWN_ACTION",
+            payload.copy(version = 2) to "NOTIFICATION_ACTION_UNSUPPORTED_VERSION",
+            payload.copy(associationId = "another-user") to "NOTIFICATION_ACTION_ASSOCIATION_MISMATCH"
+        )) {
+            assertNull(engine.action(invalid, if (invalid === payload) "missing" else "view"))
+            assertEquals(code, diagnostics.lastOrNull()?.code)
+        }
+        engine.setPushOptedIn(false)
+        assertNull(engine.action(payload, "view"))
+        assertEquals("NOTIFICATION_ACTION_OPTED_OUT", diagnostics.last().code)
+        assertTrue(engine.opens.value.isEmpty())
+        assertTrue(store.value!!.events.none { it.event is Event.Interaction })
+        assertTrue(store.value!!.seenActions.isEmpty())
+    }
+
+    @Test fun buttonTapsOnExpiredNotificationsAreStillRecorded() = runTest {
+        val store = MemoryStore()
+        val (engine, payload) = actionEngine(store)
+
+        assertNotNull(engine.action(payload.copy(expiresAt = 100), "view"))
+        assertTrue(store.value!!.events.any { it.event is Event.Interaction })
+    }
+
+    @Test fun permanentUnknownActionRejectionIsDroppedInsteadOfRetried() = runTest {
+        val store = MemoryStore()
+        val transport = FakeTransport()
+        val diagnostics = mutableListOf<SdkError>()
+        val (engine, payload) = actionEngine(store, transport, diagnostics)
+        assertNotNull(engine.action(payload, "view"))
+        transport.eventFailure = TransportException("UNKNOWN_ACTION", false)
+
+        assertEquals(SyncResult.Done, engine.sync())
+
+        assertEquals("UNKNOWN_ACTION", diagnostics.last().code)
+        assertTrue(store.value!!.events.isEmpty())
+        assertEquals("action:controlled:view", engine.opens.value.single().interactionId)
+    }
+
+    @Test fun aFullCustomEventQueueMustNotLoseAButtonTap() = runTest {
+        val store = MemoryStore()
+        val transport = FakeTransport()
+        val (engine, payload) = actionEngine(store, transport)
+        val association = payload.associationId
+        store.value = store.value!!.copy(events = (1..1000).map {
+            QueuedEvent("custom-$it", association, Event.Track("custom", JsonObject(emptyMap()), 100L))
+        })
+        val restarted = Engine(store, transport, now = { 100L })
+        restarted.start()
+
+        assertNotNull(restarted.action(payload, "archive"))
+
+        assertEquals("action:controlled:archive", store.value!!.events.first().id)
+        assertEquals(1000, store.value!!.events.size)
+    }
 }

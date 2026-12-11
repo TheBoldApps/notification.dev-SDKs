@@ -17,7 +17,11 @@ internal sealed interface Event {
     data class Track(val name: String, val properties: JsonObject, override val occurredAt: Long) : Event
 
     @Serializable
-    data class Interaction(val deliveryId: String, val kind: String, override val occurredAt: Long) : Event
+    data class Interaction(
+        val deliveryId: String, val kind: String, override val occurredAt: Long,
+        /** Set only for kind "action": the tapped button's id. */
+        val actionId: String? = null
+    ) : Event
 }
 
 @Serializable
@@ -63,6 +67,8 @@ internal data class StoredState(
     val pendingDevice: PendingDevice? = PendingDevice(),
     val opens: List<NotificationOpen> = emptyList(),
     val seenDeliveries: Map<String, Long> = emptyMap(),
+    /** Recorded button taps (`action:<deliveryId>:<actionId>` to time), pruned like seenDeliveries. */
+    val seenActions: Map<String, Long> = emptyMap(),
     val liveActivities: LiveActivityStorage = LiveActivityStorage(),
     val registrationBody: String? = null,
     val credentialRevoked: Boolean = false,

@@ -120,6 +120,22 @@ internal class Client(val app: Application, val config: SdkConfig) : DefaultLife
         wakes.trySend(Unit)
     }
 
+    /** Durable WorkManager wakeup for queued events, without waiting for the in-process wake delay. */
+    suspend fun scheduleWakeup() {
+        try {
+            scheduleSync(app, 0)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (error: Exception) {
+            report(SdkError("SCHEDULING_FAILURE", "Background scheduling failed; synchronization remains available"), error)
+        }
+    }
+
+    fun report(error: SdkError, cause: Throwable? = null) {
+        logger.error("${error.code}: ${error.message}", cause)
+        diagnosticEvents.tryEmit(error)
+    }
+
     override fun onStart(owner: LifecycleOwner) {
         scope.launch {
             engine.awaitReady()

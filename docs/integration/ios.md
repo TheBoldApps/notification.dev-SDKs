@@ -118,6 +118,87 @@ non-repeatable actions, deduplicate by `interactionId` in your routing layer.
 If handling fails, the open stays pending; retry through your app's retry flow or
 restart the observer. A new snapshot is not guaranteed immediately.
 
+## Notification buttons (unreleased)
+
+A push can carry up to 4 buttons (`actions`). The SDK registers a notification
+category for each set of buttons and handles taps in `handleResponse(_:)`; there
+is no category setup in the app. Your own categories are kept: the SDK only adds
+and prunes ids that start with `ndev.`, which is reserved.
+
+**The [Notification Service Extension](#ios-image-notifications) is required**
+for buttons on notifications that arrive while the app is in the background or
+not running: iOS reads the category when it displays the notification, and only
+the extension can set it in time. Without the extension, buttons appear only
+for notifications presented in the foreground through `NotificationDelegateForwarder`
+(it shows a local copy carrying the category). Use the SDK extension as shown in
+the image section; nothing else is needed for buttons.
+
+Every tap on a button is recorded with its button id. What happens next depends
+on the button:
+
+- **`opensApp: true`** (the default): iOS opens the app, and `pendingOpens` emits a
+  `NotificationOpen` whose `actionId` is the button id and whose `interactionId`
+  is `action:<deliveryId>:<actionId>`. `open.deepLink` is the button's `deepLink`
+  if it has one, otherwise the notification's. Route and acknowledge it like any
+  other open. A tap on the notification body still has a nil `actionId`.
+- **`opensApp: false`**: iOS starts the app in the background and the SDK calls
+  `NotificationDev.onBackgroundAction`. The app is not brought to the foreground
+  and no open is added.
+
+Set the handler in `application(_:didFinishLaunchingWithOptions:)`, before
+`initialize` finishes. It must not depend on UI, and should finish its work
+before returning:
+
+```swift
+func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+) -> Bool {
+    NotificationDev.onBackgroundAction = { action in
+        // action.actionId, action.deliveryId, action.notification.data, action.occurredAt
+        guard action.actionId == "mark_received",
+              let orderId = action.notification.data["orderId"] else { return }
+        try await OrdersAPI.markReceived(orderId) // your own code
+    }
+    startSdk() // install your notification delegate and start initialize, as above
+    return true
+}
+```
+
+- **Time limit.** iOS gives a background notification response about 30 seconds.
+  The SDK allows 25 seconds from the tap (`NotificationDev.backgroundActionTimeLimit`),
+  including SDK startup. When that passes, the handler's task is cancelled and the
+  `diagnostics` stream reports `BACKGROUND_ACTION_TIMEOUT`. Queue longer work
+  (for example with `BGTaskScheduler`) instead of running it in the handler.
+- **Errors.** A thrown error is reported as `BACKGROUND_ACTION_FAILED`; it is
+  never rethrown. The tap is recorded before the handler runs, so it is counted
+  either way. A repeated tap on the same button of the same notification does not
+  run the handler again.
+- **Late handler.** If a tap arrives before the handler is set, the SDK waits for
+  it within the same time limit, then reports `BACKGROUND_ACTION_UNHANDLED`.
+- **Isolation.** Setting `onBackgroundAction` is main-actor isolated, like the rest
+  of the SDK. The handler itself is `@Sendable` and runs off the main actor; hop to
+  `MainActor` for main-actor state.
+- **Completion.** Forward the response with `handleResponse(_:)` (or use
+  `NotificationDelegateForwarder`) and call Apple's completion handler only after
+  it returns: the handler runs inside that call.
+
+**`requiresUnlock`** asks the user to unlock the device before the button's
+action runs. It matters only for `opensApp: false` buttons, because opening the
+app already requires unlocking. Use it for buttons such as "Approve" or "Delete";
+a button like "Mark as read" doesn't need it. Check sensitive actions on your
+server too, because Android 11 and older ignore the flag.
+
+**Firebase on a locked device.** A background handler doesn't need
+`requiresUnlock` to use Firebase: Firebase Auth stores the signed-in user in the
+keychain with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, so
+`Auth.auth().currentUser` and `getIDToken()` work on a locked phone once it has
+been unlocked once since it started. Before that first unlock the keychain can't
+be read; treat failures there as "try later".
+
+`destructive: true` shows the button in red. Button labels arrive already
+translated for the subscriber's language.
+
 ## HTTP development endpoints
 
 HTTPS is required by default. Explicitly set `allowHttp: true` (Swift:

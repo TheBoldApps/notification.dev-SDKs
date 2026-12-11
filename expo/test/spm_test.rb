@@ -38,4 +38,31 @@ class SwiftPackageIntegrationTest < Minitest::Test
       assert_includes target.build_configurations.first.build_settings['EXCLUDED_ARCHS[sdk=iphonesimulator*]'], 'x86_64'
     end
   end
+
+  def test_service_extension_links_only_the_extension_product_once
+    Dir.mktmpdir do |directory|
+      original = ENV['NOTIFICATION_DEV_SWIFT_PACKAGE_PATH']
+      ENV.delete('NOTIFICATION_DEV_SWIFT_PACKAGE_PATH')
+      project = Xcodeproj::Project.new(File.join(directory, 'Consumer.xcodeproj'))
+      target = project.new_target(:application, 'Consumer', :ios, '16.4')
+      extension = project.new_target(:app_extension, NotificationDevExpo::EXTENSION_TARGET, :ios, '16.4')
+      2.times { NotificationDevExpo.attach(project, target) }
+      project.save
+      reopened = Xcodeproj::Project.open(project.path)
+      extension = reopened.targets.find { |candidate| candidate.name == NotificationDevExpo::EXTENSION_TARGET }
+      assert_equal [NotificationDevExpo::EXTENSION_PRODUCT], extension.package_product_dependencies.map(&:product_name)
+      assert_equal reopened.root_object.package_references.first, extension.package_product_dependencies.first.package
+      assert_equal 1, extension.frameworks_build_phase.files.count { |file| file.product_ref }
+      assert_empty reopened.targets.first.package_product_dependencies
+
+      # Switching to a local package moves the extension's product to it.
+      File.write(File.join(directory, 'Package.swift'), '// local fixture')
+      ENV['NOTIFICATION_DEV_SWIFT_PACKAGE_PATH'] = directory
+      NotificationDevExpo.attach(reopened, reopened.targets.first)
+      assert_equal 1, reopened.root_object.package_references.size
+      assert_equal directory, extension.package_product_dependencies.first.package.relative_path
+    ensure
+      ENV['NOTIFICATION_DEV_SWIFT_PACKAGE_PATH'] = original
+    end
+  end
 end

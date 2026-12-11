@@ -37,6 +37,28 @@ class StoredStateDecodingTest {
     }
 
     @Test
+    fun stateStoredBeforeNotificationActionsStillDecodes() {
+        val notification = """{"version":1,"deliveryId":"d","associationId":"a","expiresAt":1,"title":"t","body":"b","data":{},"deepLink":null}"""
+        val state = decodeStoredState("""{"installationId":"installation","registrationSecret":"secret",
+            "events":[{"id":"opened:d","associationId":"a","event":{"type":"dev.notification.sdk.Event.Interaction","deliveryId":"d","kind":"opened","occurredAt":5}}],
+            "opens":[{"interactionId":"open:d","notification":$notification,"openedAt":5}],
+            "seenDeliveries":{"d":5}}""")
+
+        assertNull(state.opens.single().actionId)
+        assertEquals(emptyList(), state.opens.single().notification.actions)
+        assertEquals(Event.Interaction("d", "opened", 5), state.events.single().event)
+        assertNull((state.events.single().event as Event.Interaction).actionId)
+        assertEquals(emptyMap(), state.seenActions)
+
+        val withAction = state.copy(
+            events = listOf(QueuedEvent("action:d:view", "a", Event.Interaction("d", "action", 6, "view"))),
+            opens = state.opens + NotificationOpen("action:d:view", state.opens.single().notification, 6, "view"),
+            seenActions = mapOf("action:d:view" to 6L)
+        )
+        assertEquals(withAction, decodeStoredState(wireJson.encodeToString(withAction)))
+    }
+
+    @Test
     fun malformedStateFailsInsteadOfCreatingAnotherIdentity() {
         assertFails { decodeStoredState("{}") }
         assertFails { decodeStoredState("invalid") }

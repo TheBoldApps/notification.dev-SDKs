@@ -228,3 +228,137 @@ test('identity token provider answers native token requests', async () => {
   assert.equal(f.attached(), 0);
   await assert.rejects(f.client.setIdentityTokenProvider('token'), { code: 'INVALID_ARGUMENT' });
 });
+
+const { BackgroundActions, BACKGROUND_ACTION_TASK } = require('../build/backgroundActions');
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const actionNotification = {
+  version: 1, deliveryId: 'delivery', associationId: 'association', expiresAt: 1900000000000,
+  title: 'Order shipped', body: 'Track it', data: { orderId: 'o-1' },
+  actions: [
+    { id: 'track', title: 'Track', deepLink: 'app://orders/o-1', opensApp: true, destructive: false, requiresUnlock: false },
+    { id: 'received', title: 'Mark received', opensApp: false, destructive: false, requiresUnlock: true },
+  ],
+};
+const actionEvent = { actionId: 'received', deliveryId: 'delivery', notification: actionNotification, occurredAt: 1800000000000 };
+
+function backgroundFixture(platform) {
+  const f = fixture();
+  const tasks = new Map();
+  const registry = { registerHeadlessTask(key, provider) { tasks.set(key, provider); } };
+  // Enabled-flag calls are recorded separately so the handshake assertions stay focused.
+  const enabled = [];
+  const invoke = f.native.invoke.bind(f.native);
+  f.native.invoke = async (method, json) => {
+    if (method === 'setBackgroundActionHandlerEnabled') { enabled.push(JSON.parse(json).enabled); return null; }
+    return invoke(method, json);
+  };
+  return { ...f, tasks, enabled, actions: new BackgroundActions(f.native, platform, registry) };
+}
+
+test('onBackgroundAction tells native whether a handler is registered, for the next cold start', () => {
+  const f = backgroundFixture('android');
+  f.actions.setHandler(async () => {});
+  f.actions.setHandler(null);
+  f.actions.setHandler(async () => {});
+  assert.deepEqual(f.enabled, [true, false, true]);
+});
+
+test('button payloads and button opens keep actions and actionId', async () => {
+  const f = fixture();
+  await f.client.initialize();
+  let result;
+  f.client.addListener('pendingOpens', (value) => { result = value; });
+  const opens = [
+    { interactionId: 'action:delivery:track', actionId: 'track', openedAt: 2, notification: actionNotification },
+    { interactionId: 'open:delivery', openedAt: 1, notification: actionNotification },
+  ];
+  f.emit('pendingOpens', opens);
+  assert.deepEqual(result, opens);
+  assert.equal(result[0].actionId, 'track');
+  assert.equal(result[1].actionId, undefined);
+  assert.ok(Object.isFrozen(result[0].notification.actions[1]));
+});
+
+test('Android registers one SDK-owned headless task that runs the handler and reports completion', async () => {
+  const f = backgroundFixture('android');
+  const seen = [];
+  f.actions.setHandler(async (event) => { seen.push(event); });
+  f.actions.setHandler(async (event) => { seen.push(['second', event.actionId]); });
+  assert.deepEqual([...f.tasks.keys()], [BACKGROUND_ACTION_TASK]);
+  assert.equal(BACKGROUND_ACTION_TASK, 'NotificationDevBackgroundAction');
+  assert.equal(f.attached(), 0);
+  await f.tasks.get(BACKGROUND_ACTION_TASK)()({ id: 'r1', json: JSON.stringify(actionEvent), deadline: Date.now() + 9000 });
+  assert.deepEqual(seen, [['second', 'received']]);
+  assert.deepEqual(f.calls, [['completeBackgroundAction', { id: 'r1' }]]);
+});
+
+test('handler errors are reported to native and never reject the headless task', async () => {
+  const f = backgroundFixture('android');
+  f.actions.setHandler(() => { throw new Error('offline'); });
+  await f.tasks.get(BACKGROUND_ACTION_TASK)()({ id: 'r1', json: JSON.stringify(actionEvent) });
+  f.actions.setHandler(async () => Promise.reject('not an error'));
+  await f.tasks.get(BACKGROUND_ACTION_TASK)()({ id: 'r2', json: JSON.stringify(actionEvent) });
+  f.native.invoke = async () => { throw new Error('runtime detached'); };
+  await f.tasks.get(BACKGROUND_ACTION_TASK)()({ id: 'r3', json: JSON.stringify(actionEvent) });
+  assert.deepEqual(f.calls, [
+    ['completeBackgroundAction', { id: 'r1', error: 'offline' }],
+    ['completeBackgroundAction', { id: 'r2', error: 'onBackgroundAction failed' }],
+  ]);
+});
+
+test('a removed handler waits for a new one until the deadline, then reports unhandled', async () => {
+  const f = backgroundFixture('android');
+  f.actions.setHandler(async () => {});
+  f.actions.setHandler(null);
+  const run = f.tasks.get(BACKGROUND_ACTION_TASK)();
+  const late = run({ id: 'late', json: JSON.stringify(actionEvent), deadline: Date.now() + 5000 });
+  await tick();
+  const seen = [];
+  f.actions.setHandler(async (event) => { seen.push(event.actionId); });
+  await late;
+  f.actions.setHandler(null);
+  await run({ id: 'expired', json: JSON.stringify(actionEvent), deadline: Date.now() + 20 });
+  assert.deepEqual(seen, ['received']);
+  assert.deepEqual(f.calls, [
+    ['completeBackgroundAction', { id: 'late' }],
+    ['completeBackgroundAction', { id: 'expired', error: 'No NotificationDev.onBackgroundAction handler is registered' }],
+  ]);
+  assert.throws(() => f.actions.setHandler('handler'), { code: 'INVALID_ARGUMENT' });
+});
+
+test('iOS listens before reporting ready, then runs emitted taps and completes each by id', async () => {
+  const f = backgroundFixture('ios');
+  const seen = [];
+  let release;
+  f.actions.setHandler(async () => assert.fail('replaced handler ran'));
+  f.actions.setHandler(async (event) => {
+    seen.push(event);
+    if (event.actionId === 'received') await new Promise((resolve) => { release = resolve; });
+  });
+  assert.equal(f.attached(), 1);
+  assert.equal(f.tasks.size, 0);
+  await tick();
+  assert.deepEqual(f.calls, [['backgroundActionHandlerReady', {}]]);
+  f.emit('states', { syncing: false });
+  f.emit('backgroundAction', { id: 'r1', json: JSON.stringify(actionEvent), deadline: Date.now() + 24000 });
+  f.emit('backgroundAction', { id: 'r2', json: JSON.stringify({ ...actionEvent, actionId: 'other' }), deadline: Date.now() + 24000 });
+  await tick();
+  assert.deepEqual(seen.map((event) => event.actionId), ['received', 'other']);
+  assert.deepEqual(seen[0], actionEvent);
+  assert.ok(Object.isFrozen(seen[0].notification.data));
+  assert.deepEqual(f.calls.slice(1), [['completeBackgroundAction', { id: 'r2' }]]);
+  release();
+  await tick();
+  assert.deepEqual(f.calls.slice(2), [['completeBackgroundAction', { id: 'r1' }]]);
+});
+
+test('background actions need no initialize and do nothing without a native module or on other platforms', async () => {
+  const f = backgroundFixture('web');
+  f.actions.setHandler(async () => {});
+  assert.equal(f.tasks.size, 0);
+  assert.equal(f.attached(), 0);
+  const tasks = new Map();
+  const missing = new BackgroundActions(null, 'android', { registerHeadlessTask: (key, provider) => tasks.set(key, provider) });
+  missing.setHandler(async () => {});
+  assert.equal(tasks.size, 0);
+});

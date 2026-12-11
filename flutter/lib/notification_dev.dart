@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
+import 'src/background.dart';
 import 'src/models.dart';
 
+export 'src/background.dart' show BackgroundActionHandler;
 export 'src/models.dart' hide immutableJson;
 
 /// A thin bridge to the process-wide native notification.dev client.
@@ -22,6 +25,49 @@ class NotificationDev {
     await _invoke<void>('initialize', config.toJson());
 
     return _instance;
+  }
+
+  /// Runs [handler] when the user taps a notification button whose
+  /// `opensApp` is false. The app is not brought to the foreground.
+  ///
+  /// [handler] must be a top-level or static function annotated with
+  /// `@pragma('vm:entry-point')`. Call this in `main()` on every launch, before
+  /// or after [initialize]; it doesn't need [initialize]. Pass `null` to remove
+  /// the handler.
+  ///
+  /// The handler runs in a separate background isolate with its own Flutter
+  /// engine, even while the app is open: it shares no state with the app's UI
+  /// isolate, so set up what it needs (for example `Firebase.initializeApp`)
+  /// inside it. The tap is recorded before it runs. The whole tap, including
+  /// starting the engine, has about 9 seconds on Android and 25 seconds on iOS;
+  /// queue longer work (for example with `workmanager`). Failures and
+  /// timeouts are reported on [diagnostics] of a running app.
+  ///
+  /// ```dart
+  /// @pragma('vm:entry-point')
+  /// Future<void> onNotificationAction(NotificationActionEvent action) async {
+  ///   if (action.actionId == 'mark_read') await markRead(action.notification.data);
+  /// }
+  ///
+  /// void main() {
+  ///   NotificationDev.onBackgroundAction(onNotificationAction);
+  ///   runApp(const MyApp());
+  /// }
+  /// ```
+  static Future<void> onBackgroundAction(BackgroundActionHandler? handler) {
+    WidgetsFlutterBinding.ensureInitialized();
+    if (handler == null) {
+      return _invoke('setBackgroundActionHandler', {
+        'dispatcherHandle': null,
+        'callbackHandle': null,
+      });
+    }
+    final handles = backgroundHandles(handler);
+
+    return _invoke('setBackgroundActionHandler', {
+      'dispatcherHandle': handles.dispatcher,
+      'callbackHandle': handles.callback,
+    });
   }
 
   late final Stream<SdkState> states = _replay(

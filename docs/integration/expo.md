@@ -59,7 +59,9 @@ stay on the server. Expo's Google Services configuration handles the Android
 file and Gradle plugin. Direct FCM/APNs tokens are used, without Expo Push Service.
 
 The plugin adds native startup configuration, notification permission, a default
-Android icon, push entitlements, and an idempotent CocoaPods post-install hook.
+Android icon, push entitlements, an iOS Notification Service Extension target
+(see [Notification buttons](#notification-buttons-unreleased)), and an idempotent
+CocoaPods post-install hook.
 React Native attaches the **remote Swift package** to the bridge; the hook
 registers its release in the app workspace without linking the static product
 twice. CocoaPods installs the Expo bridge/dependencies; SPM resolves the native
@@ -80,6 +82,7 @@ in generated native directories; keep customizations in plugins.
 | `displayInForeground` | `true`                          | Show eligible foreground notifications           |
 | `loggingEnabled`      | `false`                         | Sanitized native logging                         |
 | `allowHttp`           | `false`                         | Allow HTTP and configure OS transport exceptions |
+| `iosNotificationServiceExtension` | `true` (`false` next to `onesignal-expo-plugin`) | Add the iOS Notification Service Extension for buttons and images |
 
 Configuration is baked into the native app and applies on every process startup,
 before JavaScript, including background Firebase startup. Change it with a new
@@ -174,6 +177,123 @@ non-repeatable actions, deduplicate by `interactionId` in your routing layer.
 If handling fails, the open stays pending; retry through your app's retry flow or
 restart the observer. A new snapshot is not guaranteed immediately.
 
+## Notification buttons (unreleased)
+
+A push can carry up to 4 buttons (`actions`). iOS shows all 4; Android shows
+the first 3, so put the most important buttons first. The native SDKs show the
+buttons and record every tap with its button id; there is no category or
+channel setup in the app. Each button is typed as `NotificationAction`
+(`id`, `title`, `deepLink`, `opensApp`, `destructive`, `requiresUnlock`) in
+`notification.actions`.
+
+- **`opensApp: true`** (the default): the app opens, and `pendingOpens` emits a
+  `NotificationOpen` whose `actionId` is the button id and whose `interactionId`
+  is `action:<deliveryId>:<actionId>`. Route to the button's `deepLink` when it
+  has one, otherwise the notification's, then acknowledge it like any other open.
+  A tap on the notification body has no `actionId`.
+- **`opensApp: false`**: the app stays in the background and your
+  `NotificationDev.onBackgroundAction` handler runs. No open is added.
+
+```ts
+const button = open.notification.actions?.find((action) => action.id === open.actionId);
+await navigateFromNotification(button?.deepLink ?? open.notification.deepLink, open.notification.data);
+```
+
+### Background buttons
+
+Register the handler at the top level of your entry file, **before**
+`registerRootComponent`, so it is registered in every JavaScript context,
+including the one Android starts only for the tap. It does not need
+`initialize()`:
+
+```js
+// index.js
+import { registerRootComponent } from "expo";
+import { NotificationDev } from "@notification.dev/expo";
+import App from "./App";
+
+NotificationDev.onBackgroundAction(async (event) => {
+  // event.actionId, event.deliveryId, event.notification.data, event.occurredAt (epoch ms)
+  if (event.actionId === "mark_received") {
+    await fetch(`https://api.example.com/orders/${event.notification.data.orderId}/received`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${await getStoredToken()}` }, // your own code
+    });
+  }
+});
+
+registerRootComponent(App);
+```
+
+The tap is already recorded when the handler runs, so it is counted either way.
+Resolve the promise when the work is done. A rejected promise or thrown error
+is reported in `diagnostics` as `BACKGROUND_ACTION_FAILED`; the tap is not
+retried. A repeated tap on the same button of the same notification does not
+run the handler again.
+
+The native side remembers whether your app registered a handler, so a tap that
+cold-starts the app reaches JavaScript only if an earlier run registered one.
+Apps without a handler (or after `onBackgroundAction(null)`) still record
+background taps and report them as `BACKGROUND_ACTION_UNHANDLED`.
+
+- **Time limits.** Android allows about **9 seconds** from the tap, iOS
+  **25 seconds**; both include starting JavaScript (on Android, a cold start
+  of the JS bundle). When the time passes, the SDK stops waiting and reports
+  `BACKGROUND_ACTION_TIMEOUT`. Your JavaScript keeps running only as long as the
+  OS keeps the process alive, so keep the handler short and queue longer or
+  retryable work on your server.
+- **Android runs the handler with Headless JS.** The SDK's
+  `NotificationDevBackgroundActionService` (merged into your manifest by the
+  module, no setup needed) starts the SDK-owned task `NotificationDevBackgroundAction`
+  in the running React instance, or in a new one when the app isn't running.
+  A new instance is a **separate JavaScript context**: no component is mounted,
+  React state, navigation and in-memory caches are empty, and only top-level
+  code from `index.js` and its imports has run. Read what you need from storage
+  in the handler. Development builds load the bundle from Metro, so keep Metro
+  running when testing a cold start.
+- **iOS** launches the app in the background for the tap and starts React Native
+  as usual. The native module keeps the tap until JavaScript registers the
+  handler, then runs it. No UI is visible.
+- **Locked devices.** `requiresUnlock` asks the user to unlock first (Android 12+
+  and iOS). Check sensitive actions on your server too, because Android 11 and
+  older ignore it. Before the first unlock after a reboot, the keychain and
+  encrypted storage can't be read; treat such failures as "try later".
+- Without a handler (never registered, or removed with `onBackgroundAction(null)`),
+  taps are still recorded and report `BACKGROUND_ACTION_FAILED` or
+  `BACKGROUND_ACTION_TIMEOUT`. Server-side alternative: the `push.action_clicked`
+  webhook.
+
+### iOS Notification Service Extension
+
+iOS reads a notification's buttons when it displays it, and only a Notification
+Service Extension can add them in time for notifications that arrive while the
+app is in the background or not running. **The config plugin adds this
+extension automatically**: a `NotificationDevNotificationService` target
+(bundle ID `<ios.bundleIdentifier>.NotificationDevNotificationService`, iOS
+16.4+) that subclasses the SDK's `NotificationService` and links only the
+`NotificationDevServiceExtension` Swift product. It also shows `imageUrl`
+images. Without it, buttons appear only on notifications shown while the app is
+in the foreground.
+
+- **Signing.** The extension needs its own App ID and provisioning profile.
+  EAS Build creates them: the plugin lists the target in
+  `extra.eas.build.experimental.ios.appExtensions`. For local device builds,
+  set `ios.appleTeamId` (applied to the extension) or pick the team for the
+  extension target in Xcode.
+- **Versions.** The extension's version and build number come from `version` and
+  `ios.buildNumber`; prebuild again after changing them.
+- **Communication notifications.** With `iosCommunicationNotifications`, the
+  extension also gets the App Group entitlement and
+  `NotificationDevCommunicationAppGroup`.
+- **Opt out** with `iosNotificationServiceExtension: false`, for example when you
+  embed your own extension. iOS runs only one Notification Service Extension per
+  app, so the plugin skips it by default when `onesignal-expo-plugin` is
+  configured; buttons then appear only in the foreground unless your extension
+  subclasses `NotificationDevServiceExtension.NotificationService`.
+
+Run `npx expo prebuild --clean` (or a new EAS build) after upgrading so the
+target is created. A hot reload cannot install an extension.
+
 ## Notification ownership
 
 Other methods include `logout()`, `removeTags(keys)`, `removeEmail()`,
@@ -252,11 +372,12 @@ See the [advanced integration guide](https://github.com/TheBoldApps/notification
 ## Images on iOS
 
 Set `imageUrl`; the backend automatically enables APNs image processing. A
-Notification Service Extension must be embedded in the installed iOS app. The main SDK
-alone does not add that extension. Link the `NotificationDevServiceExtension`
-Swift package product to a native extension target, use the app's signing team
-and an app-prefixed extension bundle ID, and configure its principal class as
-shown in the [iOS image setup](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/docs/integration/ios.md#ios-image-notifications).
+Notification Service Extension must be embedded in the installed iOS app. The
+config plugin adds it by default (see
+[iOS Notification Service Extension](#ios-notification-service-extension)).
+If you opted out, link the `NotificationDevServiceExtension` Swift package
+product to your own extension target as shown in the
+[iOS image setup](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/docs/integration/ios.md#ios-image-notifications).
 Use a direct HTTPS JPEG/PNG/GIF URL, no redirects, at most 2 MiB, downloadable
 within five seconds. Rebuild the native app after adding the extension, then
 send a fresh background notification; a hot reload cannot install an extension.

@@ -134,6 +134,8 @@ public final class CommunicationEnrichment: @unchecked Sendable {
             updated.userInfo[Self.marker] = true
             updated.body = self.original.body
             updated.attachments = self.original.attachments
+            // Keeps notification.dev buttons; the category is set before enrichment starts.
+            updated.categoryIdentifier = self.original.categoryIdentifier
             self.finish(updated)
         }
     }

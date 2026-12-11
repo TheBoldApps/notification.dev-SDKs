@@ -52,6 +52,20 @@ class NotificationDevModule : Module() {
             handleIntent(appContext.currentActivity?.intent)
             return null
         }
+        fun string(key: String) = args.getValue(key).jsonPrimitive.also { require(it.isString) }.content
+        fun boolean(key: String) = args.getValue(key).jsonPrimitive.boolean
+        // Background button taps can run before (or without) initialize, including in Headless JS.
+        when (method) {
+            "completeBackgroundAction" -> {
+                BackgroundActionBridge.complete(string("id"), args["error"]?.jsonPrimitive?.contentOrNull)
+                return null
+            }
+            "backgroundActionHandlerReady" -> return null
+            "setBackgroundActionHandlerEnabled" -> {
+                BackgroundActionBridge.setEnabled(requireNotNull(appContext.reactContext), boolean("enabled"))
+                return null
+            }
+        }
         check(initialized) { "Initialize the Expo SDK first" }
         NotificationDev.awaitInitialization()
         if (method.startsWith("liveActivities.")) {
@@ -61,8 +75,6 @@ class NotificationDevModule : Module() {
                 else -> throw SdkException(SdkError("UNSUPPORTED_PLATFORM", "Live Activities require iOS 16.1 or later"))
             }
         }
-        fun string(key: String) = args.getValue(key).jsonPrimitive.also { require(it.isString) }.content
-        fun boolean(key: String) = args.getValue(key).jsonPrimitive.boolean
         when (method) {
             "getState" -> return json.encodeToString(NotificationDev.getState())
             "getTags" -> return json.encodeToString(NotificationDev.getTags())

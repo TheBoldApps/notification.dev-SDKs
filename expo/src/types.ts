@@ -56,12 +56,45 @@ export interface NotificationPayload {
   imageUrl?: string | null;
   communication?: { sender: { id: string; name: string; avatarUrl?: string | null }; conversationId: string } | null;
   contentAvailable?: boolean | null;
+  /** Buttons in display order (at most 4; Android shows the first 3). Absent or empty without buttons. */
+  actions?: NotificationAction[] | null;
 }
+/** A notification button. Titles are already localized by the backend. */
+export interface NotificationAction {
+  /** Unique within the notification. */
+  id: string;
+  title: string;
+  /** Used only when `opensApp` is true. */
+  deepLink?: string | null;
+  /** True opens the app and adds a pending open; false runs `NotificationDev.onBackgroundAction` without opening it. */
+  opensApp: boolean;
+  /** iOS shows the button in red; no visual change on Android. */
+  destructive: boolean;
+  /** The device must be unlocked before the action runs (Android 12+ and iOS). */
+  requiresUnlock: boolean;
+}
+/**
+ * A tap awaiting app routing. Body taps have `interactionId` `open:<deliveryId>` and no `actionId`;
+ * taps on buttons that open the app have `action:<deliveryId>:<actionId>`.
+ */
 export interface NotificationOpen {
   interactionId: string;
   notification: NotificationPayload;
   openedAt: number;
+  /** The tapped button's id, or absent/null for a tap on the notification itself. */
+  actionId?: string | null;
 }
+/** A recorded tap on a button with `opensApp: false`, passed to `NotificationDev.onBackgroundAction`. */
+export interface NotificationActionEvent {
+  /** Always one of `notification.actions`. */
+  actionId: string;
+  deliveryId: string;
+  notification: NotificationPayload;
+  /** When the SDK recorded the tap, in milliseconds since Unix epoch. */
+  occurredAt: number;
+}
+/** Runs app code for a background button tap. Resolve when the work is done; rejecting reports `BACKGROUND_ACTION_FAILED`. */
+export type BackgroundActionHandler = (event: NotificationActionEvent) => Promise<void> | void;
 export interface NotificationEvent { notification: NotificationPayload }
 export interface EventMap {
   states: SdkState;

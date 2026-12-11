@@ -130,6 +130,36 @@ requests with `NotificationService.owns(request)` to `super`, and route other
 requests to that provider's extension helper. Forward the expiry callback only
 to the helper handling the current request.
 
+## Notification buttons (unreleased)
+
+Payloads can carry up to four `actions`, each with an `id`, a localized `title`,
+an optional `deepLink`, and `opensApp` (default `true`), `destructive` and
+`requiresUnlock` flags. See the
+[actions fixture](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/contract/notification.actions.example.json).
+iOS shows all four; Android shows the first three. Malformed actions are dropped
+without discarding the notification.
+
+A button tap records an `action` interaction with its action ID; the backend also
+counts taps on buttons that open the app as opens. Buttons that open the app add
+a pending open whose `actionId` identifies the button; route it like other opens
+and acknowledge it. Buttons with `opensApp: false` do not open the app: the SDK
+records the tap, dismisses the notification and runs the handler registered with
+`onBackgroundAction` within the platform time budget (about 9 seconds on Android,
+25 seconds on iOS). Flutter runs the handler in a background isolate; Expo runs
+it as a Headless JS task on Android and in the launched JS runtime on iOS.
+
+On iOS, buttons on notifications delivered while the app is in the background
+require the Notification Service Extension described above; it registers a
+`ndev.*` notification category per button set and preserves the app's own
+categories. `requiresUnlock` maps to `.authenticationRequired` on iOS and to
+`setAuthenticationRequired` on Android 12 and later; verify sensitive actions on
+your server as well.
+
+Platform setup: [Android](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/docs/integration/android.md),
+[iOS](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/docs/integration/ios.md),
+[Flutter](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/docs/integration/flutter.md),
+[Expo](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/docs/integration/expo.md).
+
 ## Coexistence with another push provider
 
 The presence of `notification_dev` establishes ownership, even for malformed,

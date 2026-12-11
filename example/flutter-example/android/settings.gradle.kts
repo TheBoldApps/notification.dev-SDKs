@@ -25,3 +25,13 @@ plugins {
 }
 
 include(":app")
+
+// Unreleased native Android sources: set NOTIFICATION_DEV_ANDROID_SDK_PATH to the absolute path of
+// this SDK repository (the iOS counterpart is NOTIFICATION_DEV_SWIFT_PACKAGE_PATH).
+System.getenv("NOTIFICATION_DEV_ANDROID_SDK_PATH")?.let { path ->
+    includeBuild(path) {
+        dependencySubstitution {
+            substitute(module("dev.notification:android-sdk")).using(project(":android"))
+        }
+    }
+}

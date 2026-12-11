@@ -296,13 +296,20 @@ public final class NotificationDev {
             let accepted = try await call("receive", ["payload": payload], as: Bool.self)
 
             guard accepted && config.displayInForeground else { return [] }
+            var options: UNNotificationPresentationOptions = [.banner, .list, .sound, .badge]
             if let raw = try? JSONEncoder().encode(payload),
                 let decoded = try? JSONDecoder().decode(NotificationPayload.self, from: raw) {
                 if let filter = foregroundSuppression,
                     filter.allSatisfy({ decoded.data[$0.key] == $0.value }) { return [] }
-                if let foregroundPresentation { return foregroundPresentation(decoded) }
+                if let foregroundPresentation { options = foregroundPresentation(decoded) }
             }
-            return [.banner, .list, .sound, .badge]
+            // Foreground delivery without the Service Extension: register the buttons' category so a
+            // presentation with the category id (NotificationDelegateForwarder re-posts one) shows them.
+            let buttons = NotificationActionCategories.buttons(from: notification.request.content.userInfo)
+            if !options.isEmpty && !buttons.isEmpty {
+                await NotificationActionCategories.register(buttons, store: Self.categoryStore, timeout: 2)
+            }
+            return options
         } catch {
             report(error)
             return []
@@ -310,17 +317,36 @@ public final class NotificationDev {
     }
 
     /// Returns ownership, even when a stale or malformed SDK notification is rejected.
+    ///
+    /// A tap on the notification is an open. A tap on a button is recorded as an action; buttons
+    /// that open the app also add a pending open (with `actionId`), and buttons that don't run
+    /// `onBackgroundAction` before this returns, within `backgroundActionTimeLimit` of the tap.
+    /// Call Apple's completion handler only after this returns.
     public func handleResponse(_ response: UNNotificationResponse) async -> Bool {
-        guard let payload = Self.payload(response.notification.request.content.userInfo) else {
-            return false
-        }
-        guard response.actionIdentifier != UNNotificationDismissActionIdentifier else { return true }
-        do {
-            let _: Bool = try await call("open", ["payload": payload], as: Bool.self)
-        } catch { report(error) }
+        await handleResponse(
+            actionIdentifier: response.actionIdentifier,
+            userInfo: response.notification.request.content.userInfo, receivedAt: Date())
+    }
 
+    func handleResponse(actionIdentifier: String, userInfo: [AnyHashable: Any], receivedAt: Date) async -> Bool {
+        guard let payload = Self.payload(userInfo) else { return false }
+        let route = NotificationResponseRoute.route(actionIdentifier: actionIdentifier, payload: payload)
+        let backgroundTime = BackgroundTime()
+        if case .action(let button) = route, !button.opensApp { backgroundTime.begin("NotificationDev action") }
+        defer { backgroundTime.end() }
+        await NotificationResponses.respond(
+            route, deadline: receivedAt.addingTimeInterval(Self.backgroundActionTimeLimit),
+            open: { let _: Bool = try await self.call("open", ["payload": payload], as: Bool.self) },
+            action: { id in
+                try await self.call(
+                    "action", ["payload": payload, "actionId": .string(id)], as: NotificationActionEvent?.self)
+            },
+            report: { self.report($0) })
         return true
     }
+
+    /// Where foreground presentations register button categories; replaced in tests.
+    static var categoryStore: NotificationCategoryStore = SystemNotificationCategoryStore()
 
     private func stream<T: Decodable>(_ kind: String, _ type: T.Type) -> AsyncStream<T> {
         AsyncStream(bufferingPolicy: .bufferingNewest(kind == "notifications" ? 32 : 1)) {
@@ -528,5 +554,24 @@ private final class CallCancellation: @unchecked Sendable {
         let handle = handle
         lock.unlock()
         if let handle { Task { @MainActor in handle.cancel() } }
+    }
+}
+
+/// One bounded UIKit background task; iOS ends it on expiry if the work outlives the allowed time.
+@MainActor
+private final class BackgroundTime {
+    private var identifier = UIBackgroundTaskIdentifier.invalid
+
+    func begin(_ name: String) {
+        guard identifier == .invalid else { return }
+        identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            Task { @MainActor in self?.end() }
+        }
+    }
+
+    func end() {
+        guard identifier != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(identifier)
+        identifier = .invalid
     }
 }

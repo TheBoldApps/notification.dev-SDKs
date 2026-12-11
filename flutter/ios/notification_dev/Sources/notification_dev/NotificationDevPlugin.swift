@@ -133,13 +133,24 @@ public final class NotificationDevPlugin: NSObject, @preconcurrency FlutterPlugi
         diagnostic: { [weak self] in self?.streams["diagnostics"]?.report($0) })
     private weak var appDelegate: (NSObjectProtocol & UNUserNotificationCenterDelegate)?
 
+    /// Registers plugins in the headless engine that runs `NotificationDev.onBackgroundAction`
+    /// handlers. Call it in `application(_:didFinishLaunchingWithOptions:)` so the handler can use
+    /// other plugins (Firebase, `http`, …):
+    ///
+    /// ```swift
+    /// NotificationDevPlugin.setPluginRegistrantCallback { registry in
+    ///     GeneratedPluginRegistrant.register(with: registry)
+    /// }
+    /// ```
+    public static func setPluginRegistrantCallback(_ callback: @escaping FlutterPluginRegistrantCallback) {
+        BackgroundActions.registrantCallback = callback
+    }
+
     public static func register(with registrar: FlutterPluginRegistrar) {
         let instance = NotificationDevPlugin()
         let channel = FlutterMethodChannel(name: "dev.notification/sdk", binaryMessenger: registrar.messenger())
         registrar.addMethodCallDelegate(instance, channel: channel)
         instance.methods = channel
-        registrar.addApplicationDelegate(instance)
-        instance.appDelegate = UIApplication.shared.delegate as? (NSObjectProtocol & UNUserNotificationCenterDelegate)
         for name in ["states", "pendingOpens", "notifications", "diagnostics", "liveActivities"] {
             let stream = NativeStream(name: name)
             instance.streams[name] = stream
@@ -148,6 +159,13 @@ public final class NotificationDevPlugin: NSObject, @preconcurrency FlutterPlugi
             events.setStreamHandler(stream)
             instance.channels.append(events)
         }
+        // The background action engine shares the process-wide SDK; it must not take over app
+        // callbacks, the notification delegate or the background handler.
+        if BackgroundActions.registeringBackgroundEngine { return }
+        registrar.addApplicationDelegate(instance)
+        instance.appDelegate = UIApplication.shared.delegate as? (NSObjectProtocol & UNUserNotificationCenterDelegate)
+        // Before the delegate: iOS launches the app in the background for these taps.
+        BackgroundActions.shared.install()
         NativeStartup.restore()
         if NativeStartup.configuration?.automaticIntegration == true {
             do { try instance.installNotificationDelegate() } catch {
@@ -218,6 +236,16 @@ public final class NotificationDevPlugin: NSObject, @preconcurrency FlutterPlugi
                     for stream in streams.values {
                         stream.initialized = true
                     }
+                    result(nil)
+                    return
+                }
+                if call.method == "setBackgroundActionHandler" {
+                    let dispatcher = (arguments["dispatcherHandle"] as? NSNumber)?.int64Value
+                    let callback = (arguments["callbackHandle"] as? NSNumber)?.int64Value
+                    BackgroundActions.shared.save(
+                        dispatcher.flatMap { dispatcher in
+                            callback.map { BackgroundActions.Handles(dispatcher: dispatcher, callback: $0) }
+                        })
                     result(nil)
                     return
                 }

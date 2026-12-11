@@ -15,6 +15,11 @@ open class NotificationService: UNNotificationServiceExtension, URLSessionDataDe
     private var session: URLSession?
     private var bytes = Data()
     private var fileExtension: String?
+    private var pendingDelivery: PendingDelivery?
+    /// Where button categories are registered; replaced in tests.
+    internal var categoryStore: NotificationCategoryStore = SystemNotificationCategoryStore()
+    /// Category registration may delay the content handler by at most this long.
+    internal var categoryTimeout: TimeInterval = 3
     private static let maximumBytes = 2 * 1024 * 1024
 
     public override init() {
@@ -68,9 +73,17 @@ open class NotificationService: UNNotificationServiceExtension, URLSessionDataDe
     open override func serviceExtensionTimeWillExpire() { cancelPending() }
 
     private func cancelPending() {
-        lock.lock(); generation += 1; let pending = enrichment; enrichment = nil; lock.unlock()
+        lock.lock()
+        generation += 1
+        let pending = enrichment
+        enrichment = nil
+        let delivery = pendingDelivery
+        pendingDelivery = nil
+        lock.unlock()
         pending?.cancel()
         finish(allowCommunication: false)
+        // A slow category registration must not outlive the extension's time.
+        delivery?.run(false)
     }
 
     public func urlSession(
@@ -150,6 +163,41 @@ open class NotificationService: UNNotificationServiceExtension, URLSessionDataDe
                 // Optional image failure preserves the original alert and userInfo.
             }
         }
+        // Buttons: the category is registered and the id set on every path (no image, image
+        // failure, timeout and allowCommunication false) before the content reaches iOS.
+        let buttons = NotificationActionCategories.buttons(from: content.userInfo)
+        guard let category = NotificationActionCategories.identifier(for: buttons) else {
+            deliver(content, handler: handler, token: token, allowCommunication: allowCommunication)
+            return
+        }
+        content.categoryIdentifier = category
+        lock.lock()
+        let current = generation == token && allowCommunication
+        lock.unlock()
+        guard current else {
+            // Expiry (allowCommunication false): no time is left to wait, so register without waiting.
+            NotificationActionCategories.register(buttons, store: categoryStore, timeout: 0) { _ in }
+            deliver(content, handler: handler, token: token, allowCommunication: false)
+            return
+        }
+        // Expiry takes this delivery under the lock; a stale one is a no-op after running.
+        let delivery = PendingDelivery { [self] communicate in
+            deliver(content, handler: handler, token: token, allowCommunication: communicate)
+        }
+        lock.lock()
+        let pending = generation == token
+        if pending { pendingDelivery = delivery }
+        lock.unlock()
+        if !pending { delivery.run(false); return }
+        NotificationActionCategories.register(buttons, store: categoryStore, timeout: categoryTimeout) { _ in
+            delivery.run(true)
+        }
+    }
+
+    private func deliver(
+        _ content: UNMutableNotificationContent, handler: @escaping (UNNotificationContent) -> Void,
+        token: Int, allowCommunication: Bool
+    ) {
         if !allowCommunication { handler(content); return }
         let operation = CommunicationEnrichment(content: content, configuration: configuration, completion: handler)
         lock.lock()
@@ -157,5 +205,16 @@ open class NotificationService: UNNotificationServiceExtension, URLSessionDataDe
         if active { enrichment = operation }
         lock.unlock()
         if active { operation.start() } else { operation.cancel() }
+    }
+}
+
+/// Delivers the content once, whichever of registration and expiry comes first.
+private final class PendingDelivery: @unchecked Sendable {
+    private let lock = NSLock()
+    private var action: ((Bool) -> Void)?
+    init(_ action: @escaping (Bool) -> Void) { self.action = action }
+    func run(_ allowCommunication: Bool) {
+        lock.lock(); let action = self.action; self.action = nil; lock.unlock()
+        action?(allowCommunication)
     }
 }

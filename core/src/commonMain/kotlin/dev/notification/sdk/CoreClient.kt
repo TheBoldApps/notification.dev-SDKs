@@ -189,12 +189,27 @@ class CoreClient internal constructor(
             runCatching { wireJson.decodeFromJsonElement<CommunicationNotification>(value) }.getOrNull()
                 ?.takeIf { it.isValid() }
         }
+        val actions = decodeActions(fields["actions"])
         // Optional presentation metadata must not discard an otherwise valid delivery.
-        val normalized = JsonObject(fields.filterKeys { it != "communication" } +
-            if (communication == null) emptyMap() else mapOf("communication" to wireJson.encodeToJsonElement(communication)))
+        val normalized = JsonObject(fields.filterKeys { it != "communication" && it != "actions" } +
+            (if (communication == null) emptyMap() else mapOf("communication" to wireJson.encodeToJsonElement(communication))) +
+            (if (actions.isEmpty()) emptyMap() else mapOf("actions" to wireJson.encodeToJsonElement(actions))))
         wireJson.decodeFromJsonElement<NotificationPayload>(normalized)
             .takeIf { it.title.length <= 1024 && it.body.length <= 4096 }
     }.getOrNull()
+
+    private val actionIdPattern = Regex("^[a-z0-9_-]{1,64}$")
+
+    // Drops malformed buttons, invalid ids, blank titles and repeated ids (first wins); keeps the first 4.
+    private fun decodeActions(value: JsonElement?): List<NotificationAction> {
+        val items = value as? JsonArray ?: return emptyList()
+        val ids = mutableSetOf<String>()
+
+        return items.mapNotNull { item ->
+            runCatching { wireJson.decodeFromJsonElement<NotificationAction>(item) }.getOrNull()
+                ?.takeIf { it.id.matches(actionIdPattern) && it.title.isNotBlank() && ids.add(it.id) }
+        }.take(4)
+    }
 
     suspend fun receive(payload: NotificationPayload): Boolean {
         if (!engine.receive(payload)) {
@@ -207,6 +222,14 @@ class CoreClient internal constructor(
     }
 
     suspend fun open(payload: NotificationPayload): Boolean = engine.open(payload)
+
+    /**
+     * Records a tap on the button [actionId] of [payload]. Returns the event when newly recorded; null when the
+     * id is not one of the payload's actions, the notification is ineligible, or the tap was already recorded.
+     * Buttons with opensApp also emit a pending open (see [opens]) with interactionId `action:<deliveryId>:<actionId>`.
+     */
+    suspend fun action(payload: NotificationPayload, actionId: String): NotificationActionEvent? =
+        engine.action(payload, actionId)
 
     suspend fun acknowledgeOpen(id: String) = engine.acknowledgeOpen(id)
 

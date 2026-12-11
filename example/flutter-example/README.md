@@ -30,7 +30,16 @@ For an explicit APNs route, pass
 distribution signing) to Flutter. Omit it to use native profile detection or the
 legacy route. Updating this option preserves the installation and user identity.
 For unreleased native sources, set `NOTIFICATION_DEV_SWIFT_PACKAGE_PATH` to this
-repository's absolute `ios/` path when building for iOS.
+repository's absolute `ios/` path when building for iOS (after
+`./gradlew :core:stageSwiftFramework`; the Live Activity widget target links the
+released package, so re-attach it with the local path as the second argument of
+`example/live-activity-widget/attach.rb`, and revert that before committing).
+For Android, set `NOTIFICATION_DEV_ANDROID_SDK_PATH` to this repository's
+absolute path; `android/settings.gradle.kts` then substitutes the local
+`:android` project for `dev.notification:android-sdk`.
+
+`lib/main.dart` registers a background button handler that logs taps on buttons
+with `opensApp: false`; `ios/Runner/AppDelegate.swift` registers plugins for it.
 
 ## Live Activities
 

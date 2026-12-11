@@ -4,10 +4,12 @@ import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 
 /** Native entry point. Call initialize from Application.onCreate, including background process startup. */
@@ -17,6 +19,8 @@ object NotificationDev {
 
     @Volatile
     private var foregroundSuppression: JsonObject? = null
+
+    private val backgroundActionHandler = MutableStateFlow<BackgroundActionHandler?>(null)
 
     @Synchronized
     fun initialize(application: Application, config: SdkConfig) {
@@ -143,6 +147,26 @@ object NotificationDev {
         ready().engine.acknowledgeOpen(interactionId)
     }
 
+    /**
+     * Run [handler] when the user taps a notification button that does not open the app
+     * (`opensApp = false`). null removes the handler. Set it in Application.onCreate, before or after
+     * [initialize], so it is present when Android starts the process only for the tap.
+     *
+     * The tap is recorded before the handler runs. The whole tap has about 9 seconds; a handler
+     * that is still running then is cancelled and reported as `BACKGROUND_ACTION_TIMEOUT` in
+     * [diagnostics]. Enqueue longer or retryable work with WorkManager. Buttons that open the app
+     * do not call this handler; they appear in [pendingOpens] with [NotificationOpen.actionId] set.
+     *
+     * ```
+     * NotificationDev.onBackgroundAction { action ->
+     *     if (action.actionId == "archive") archive(action.notification.data)
+     * }
+     * ```
+     */
+    fun onBackgroundAction(handler: BackgroundActionHandler?) {
+        backgroundActionHandler.value = handler
+    }
+
     fun getPushPermissionStatus(): AndroidPushPermissionStatus {
         val c = requireClient()
         val status = Permissions.status(c.app, c.config.channelId)
@@ -209,22 +233,61 @@ object NotificationDev {
         ready().onNewToken(token)
     }
 
-    /** Call from both Activity.onCreate(intent) and onNewIntent(intent). */
+    /**
+     * Call from both Activity.onCreate(intent) and onNewIntent(intent). Handles taps on the notification
+     * and on buttons that open the app; both are delivered through [pendingOpens].
+     */
     suspend fun handleIntent(intent: Intent?): Boolean {
         val raw = intent?.getStringExtra(NotificationPresenter.EXTRA_PAYLOAD) ?: return false
         val c = ready()
-        val payload = c.engine.decodeNotification(raw) ?: return false
+        val actionId = intent.getStringExtra(NotificationPresenter.EXTRA_ACTION_ID)
         // Only process intents created by our pending intent, authenticated with an installation-local key.
         val signature = intent.getStringExtra(NotificationPresenter.EXTRA_SIGNATURE) ?: return false
-        if (!c.presenter.verify(raw, signature)) {
-            return false
-        }
+        val payload = verifiedPayload(c, raw, signature, actionId) ?: return false
 
-        val handled = c.engine.open(payload)
+        val handled = recordActivityTap(payload, actionId, c.engine::open, c.engine::action, c.presenter::cancel)
         intent.removeExtra(NotificationPresenter.EXTRA_PAYLOAD)
         intent.removeExtra(NotificationPresenter.EXTRA_SIGNATURE)
+        intent.removeExtra(NotificationPresenter.EXTRA_ACTION_ID)
 
         return handled
+    }
+
+    private suspend fun verifiedPayload(c: Client, raw: String, signature: String, actionId: String?): NotificationPayload? {
+        val payload = c.engine.decodeNotification(raw) ?: return null
+        return payload.takeIf { c.presenter.verify(raw, signature, actionId) }
+    }
+
+    /** Starts handling a background button broadcast; false when the SDK is not initialized. */
+    internal fun launchBackgroundAction(raw: String, signature: String, actionId: String, finished: () -> Unit): Boolean {
+        val c = client ?: return false
+        c.scope.launch {
+            try {
+                handleBackgroundAction(c, raw, signature, actionId)
+            } finally {
+                finished()
+            }
+        }
+
+        return true
+    }
+
+    private suspend fun handleBackgroundAction(c: Client, raw: String, signature: String, actionId: String) {
+        val deadline = System.currentTimeMillis() + BACKGROUND_ACTION_BUDGET_MILLIS
+        fun remaining() = deadline - System.currentTimeMillis()
+        val payload = withTimeoutOrNull(remaining()) {
+            c.engine.awaitReady()
+            verifiedPayload(c, raw, signature, actionId)
+        }
+        if (payload == null) {
+            c.report(SdkError("BACKGROUND_ACTION_REJECTED", "Notification button intent was not verified in time"))
+            return
+        }
+        processActionTap(payload, actionId, c.engine::action, background = { event ->
+            // Make the recorded tap durable for sending before app code runs.
+            c.scheduleWakeup()
+            runBackgroundHandler(event, backgroundActionHandler, remaining()) { error, cause -> c.report(error, cause) }
+        }, cancel = c.presenter::cancel)
     }
 
     internal suspend fun syncWorker() {

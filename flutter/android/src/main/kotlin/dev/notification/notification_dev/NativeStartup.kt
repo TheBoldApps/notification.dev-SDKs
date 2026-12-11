@@ -88,7 +88,11 @@ internal object NativeStartup {
 
 /** FirebaseInitProvider precedes AndroidX Startup; WorkManager must precede SDK wakeups. */
 class NotificationSdkInitializer : Initializer<Unit> {
-    override fun create(context: Context) = NativeStartup.restore(context)
+    override fun create(context: Context) {
+        // Before the SDK starts, so a cold process launched for a button tap has the Dart handler.
+        BackgroundActions.install(context)
+        NativeStartup.restore(context)
+    }
 
     override fun dependencies(): List<Class<out Initializer<*>>> = listOf(WorkManagerInitializer::class.java)
 }

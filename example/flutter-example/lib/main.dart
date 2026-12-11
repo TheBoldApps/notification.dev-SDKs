@@ -4,8 +4,19 @@ import 'live_activity_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:notification_dev/notification_dev.dart';
 
+/// Runs for taps on notification buttons with `opensApp: false`, in a
+/// background isolate: it shares no state with the UI below.
+@pragma('vm:entry-point')
+Future<void> onNotificationAction(NotificationActionEvent action) async {
+  debugPrint(
+    'Background button ${action.actionId} on ${action.deliveryId}: '
+    '${action.notification.data}',
+  );
+}
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  unawaited(NotificationDev.onBackgroundAction(onNotificationAction));
   runApp(const MaterialApp(home: ExampleApp()));
 }
 
@@ -158,7 +169,8 @@ class _ExampleAppState extends State<ExampleApp> {
             padding: const EdgeInsets.all(16),
             child: Text(
               '${open.notification.body}\n'
-              '${open.notification.deepLink ?? ''}\n${open.notification.data}',
+              '${open.action == null ? '' : 'Button: ${open.action!.title}\n'}'
+              '${open.deepLink ?? ''}\n${open.notification.data}',
             ),
           ),
         ),

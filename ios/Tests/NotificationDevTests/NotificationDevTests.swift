@@ -311,6 +311,48 @@ final class BridgeTests: XCTestCase {
             .object(["version": .number(1)]))
     }
 
+    func testActionBridgeRecordsButtonTapsAndOpensWithActionId() async throws {
+        let initial = try bridge()
+        try await call(initial, "start")
+        initial.close()
+        var stored = try JSONSerialization.jsonObject(with: Data(saved!.utf8)) as! [String: Any]
+        stored["snapshot"] = [
+            "installationId": stored["installationId"]!, "associationId": "association",
+            "user": ["id": "user"], "revision": 1, "updatedAt": "2026-01-01T00:00:00Z",
+        ]
+        saved = String(decoding: try JSONSerialization.data(withJSONObject: stored), as: UTF8.self)
+        let client = try bridge()
+        defer { client.close() }
+        try await call(client, "start")
+        let payload = "{\"version\":1,\"deliveryId\":\"delivery\",\"associationId\":\"association\",\"expiresAt\":4102444800000,\"title\":\"Title\",\"body\":\"Body\",\"actions\":[{\"id\":\"track\",\"title\":\"Track\",\"deepLink\":\"example://track\"},{\"id\":\"cancel\",\"title\":\"Cancel\",\"opensApp\":false,\"destructive\":true}]}"
+        func action(_ id: String) async throws -> NotificationActionEvent? {
+            let json = try await call(client, "action", "{\"payload\":\(payload),\"actionId\":\"\(id)\"}")
+            return try JSONDecoder().decode(NotificationActionEvent?.self, from: Data(json.utf8))
+        }
+        let background = try await action("cancel")
+        XCTAssertEqual(background?.actionId, "cancel")
+        XCTAssertEqual(background?.deliveryId, "delivery")
+        XCTAssertEqual(background?.action?.opensApp, false)
+        XCTAssertEqual(background?.action?.destructive, true)
+        XCTAssertLessThan(abs(background?.occurredAt.timeIntervalSinceNow ?? 100), 60)
+        let repeated = try await action("cancel")
+        XCTAssertNil(repeated)
+        let unknown = try await action("missing")
+        XCTAssertNil(unknown)
+        let foreground = try await action("track")
+        XCTAssertEqual(foreground?.action?.deepLink, "example://track")
+        let emitted = expectation(description: "button open")
+        let handle = client.observe(kind: "opens") { json in
+            let opens = try! JSONDecoder().decode([NotificationOpen].self, from: Data(json.utf8))
+            XCTAssertEqual(opens.map(\.interactionId), ["action:delivery:track"])
+            XCTAssertEqual(opens.first?.actionId, "track")
+            XCTAssertEqual(opens.first?.deepLink, "example://track")
+            emitted.fulfill()
+        }
+        await fulfillment(of: [emitted], timeout: 2)
+        handle.cancel()
+    }
+
     func testNotificationEligibilityAndDurableColdStartOpen() async throws {
         let initial = try bridge()
         try await call(initial, "start")

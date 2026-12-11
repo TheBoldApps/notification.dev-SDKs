@@ -60,6 +60,18 @@ class NotificationDevPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Ac
                     result.success(null)
                     return@launch
                 }
+                if (call.method == "setBackgroundActionHandler") {
+                    val dispatcher = call.argument<Number>("dispatcherHandle")?.toLong()
+                    val callback = call.argument<Number>("callbackHandle")?.toLong()
+                    val handles = if (dispatcher != null && callback != null) {
+                        BackgroundActions.Handles(dispatcher, callback)
+                    } else {
+                        null
+                    }
+                    withContext(Dispatchers.IO) { BackgroundActions.save(context, handles) }
+                    result.success(null)
+                    return@launch
+                }
                 check(initialized) { "Initialize the Flutter SDK first" }
                 NotificationDev.awaitInitialization()
                 if (call.method.startsWith("liveActivities.")) {

@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "deliveryId": "00000000-0000-4000-8000-000000000005",
+  "associationId": "00000000-0000-4000-8000-000000000003",
+  "expiresAt": 2000000000000,
+  "title": "Order shipped",
+  "body": "Your order is on its way.",
+  "data": {
+    "orderId": "order-123"
+  },
+  "deepLink": "example://orders/order-123",
+  "actions": [
+    {
+      "id": "track",
+      "title": "Track order",
+      "deepLink": "example://orders/order-123/tracking"
+    },
+    {
+      "id": "mark_received",
+      "title": "Mark as received",
+      "opensApp": false
+    },
+    {
+      "id": "cancel",
+      "title": "Cancel order",
+      "opensApp": false,
+      "destructive": true,
+      "requiresUnlock": true
+    }
+  ]
+}

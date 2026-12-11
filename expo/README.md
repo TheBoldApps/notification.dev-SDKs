@@ -253,9 +253,11 @@ Suppression matches every supplied custom-data field and is cleared by login,
 logout, or process restart. Pass a nonempty JSON object to enable it or null to
 clear it. iOS background alerts remain controlled by the OS.
 
-Images on iOS require a Notification Service Extension embedded in the host app;
-the bridge does not create that target automatically. See the
-[iOS image setup](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/docs/integration/ios.md#ios-image-notifications).
+Images and buttons on iOS background notifications require a Notification
+Service Extension; the config plugin adds one (`NotificationDevNotificationService`)
+unless `iosNotificationServiceExtension` is false. Buttons that don't open the app
+run `NotificationDev.onBackgroundAction(handler)`, registered at the top level of
+`index.js`. See [Notification buttons](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/docs/integration/expo.md#notification-buttons-unreleased).
 The `liveActivities` facade supports configuration, capabilities, local start/end,
 listing, and replaying activity state. It uses the shared Swift implementation
 and still requires a native SwiftUI widget extension. Swift's `resetLocalState()`

@@ -122,6 +122,8 @@ internal class Engine(
             liveActivities = data.liveActivities.prune(now()),
             opens = data.opens.filter { it.openedAt >= cutoff }.takeLast(100),
             seenDeliveries = data.seenDeliveries.filterValues { it >= cutoff }.entries.toList().takeLast(1000)
+                .associate { it.toPair() },
+            seenActions = data.seenActions.filterValues { it >= cutoff }.entries.toList().takeLast(1000)
                 .associate { it.toPair() }
         )
     }
@@ -941,6 +943,37 @@ internal class Engine(
         true
     }
 
+    /**
+     * Records a tap on one of [payload]'s buttons. Returns null when [actionId] is not one of its actions,
+     * the notification is ineligible (reported as `NOTIFICATION_ACTION_<reason>`), or this button of this
+     * delivery was already recorded. Otherwise queues an "action" interaction and, for buttons that open the
+     * app, adds a pending open with interactionId `action:<deliveryId>:<actionId>`.
+     */
+    suspend fun action(payload: NotificationPayload, actionId: String): NotificationActionEvent? = mutex.withLock {
+        val action = payload.actions.firstOrNull { it.id == actionId }
+        // A button tap is an explicit user choice on a notification still on screen, so it is not
+        // rejected for expiry; iOS keeps notifications displayed past their TTL.
+        val rejection = if (action == null) "UNKNOWN_ACTION" else ineligibleReason(payload, checkExpiry = false)
+        if (action == null || rejection != null) {
+            report("NOTIFICATION_ACTION_$rejection")
+            return@withLock null
+        }
+        val id = "action:${payload.deliveryId}:$actionId"
+        if (data.seenActions.containsKey(id)) {
+            return@withLock null
+        }
+        val occurredAt = now()
+        data = data.copy(seenActions = data.seenActions + (id to occurredAt))
+        if (action.opensApp) {
+            data = data.copy(opens = (data.opens + NotificationOpen(id, payload, occurredAt, actionId)).takeLast(100))
+        }
+        interaction(payload, "action", actionId)
+        persist()
+        wake()
+
+        NotificationActionEvent(actionId, payload.deliveryId, payload, occurredAt)
+    }
+
     suspend fun displayIfEligible(payload: NotificationPayload, display: () -> Unit) = mutex.withLock {
         if (eligible(payload)) {
             display()
@@ -949,19 +982,21 @@ internal class Engine(
 
     private fun eligible(payload: NotificationPayload): Boolean = ineligibleReason(payload) == null
 
-    private fun ineligibleReason(payload: NotificationPayload): String? = when {
+    private fun ineligibleReason(payload: NotificationPayload, checkExpiry: Boolean = true): String? = when {
         payload.version != 1 -> "UNSUPPORTED_VERSION"
         data.credentialRevoked -> "CREDENTIAL_REVOKED"
         data.identity.isPending -> "IDENTITY_PENDING"
         !data.device.optedIn -> "OPTED_OUT"
-        payload.expiresAt <= now() -> "EXPIRED"
+        checkExpiry && payload.expiresAt <= now() -> "EXPIRED"
         payload.associationId != data.snapshot?.associationId -> "ASSOCIATION_MISMATCH"
         else -> null
     }
 
-    private fun interaction(payload: NotificationPayload, kind: String) {
-        if (!addEvent(QueuedEvent("$kind:${payload.deliveryId}", payload.associationId,
-                Event.Interaction(payload.deliveryId, kind, now())), prioritizeOpen = kind == "opened")) {
+    // Event ids: received:<deliveryId>, opened:<deliveryId>, action:<deliveryId>:<actionId>.
+    private fun interaction(payload: NotificationPayload, kind: String, actionId: String? = null) {
+        val id = listOfNotNull(kind, payload.deliveryId, actionId).joinToString(":")
+        if (!addEvent(QueuedEvent(id, payload.associationId,
+                Event.Interaction(payload.deliveryId, kind, now(), actionId)), prioritizeOpen = kind != "received")) {
             report("QUEUE_FULL")
         }
     }

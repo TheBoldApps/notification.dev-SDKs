@@ -151,7 +151,8 @@ internal class HttpTransport(
             is Event.Interaction -> SdkOperation(event.id, interaction = InteractionPayload(
                 value.deliveryId,
                 InteractionType.entries.first { it.value == value.kind },
-                value.occurredAt
+                value.occurredAt,
+                actionId = value.actionId
             ))
         }
         val response = http.execute(credential, pathId = id) {

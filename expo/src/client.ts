@@ -27,7 +27,7 @@ function validateJson(value: unknown, ancestors = new Set<object>()): void {
   ancestors.delete(value);
 }
 
-function frozen<T>(value: T): T {
+export function frozen<T>(value: T): T {
   if (value && typeof value === 'object') {
     for (const item of Object.values(value)) frozen(item);
     Object.freeze(value);

@@ -162,7 +162,8 @@ class GeneratedApiTest {
             val events = listOf(
                 Event.Track("purchase", properties, 1900000000000),
                 Event.Interaction("delivery", "received", 1900000000001),
-                Event.Interaction("delivery", "opened", 1900000000002)
+                Event.Interaction("delivery", "opened", 1900000000002),
+                Event.Interaction("delivery", "action", 1900000000003, "mark_read")
             )
 
             for ((index, event) in events.withIndex()) {
@@ -187,6 +188,11 @@ class GeneratedApiTest {
                         assertEquals(JsonPrimitive(event.kind), payload["type"])
                         assertEquals(JsonPrimitive(event.occurredAt), payload["occurredAt"])
                         assertEquals(JsonPrimitive("delivery"), payload["deliveryId"])
+                        if (event.actionId == null) {
+                            assertFalse(payload.containsKey("actionId"))
+                        } else {
+                            assertEquals(JsonPrimitive(event.actionId), payload["actionId"])
+                        }
                     }
                 }
             }

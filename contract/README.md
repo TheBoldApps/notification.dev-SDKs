@@ -1,6 +1,6 @@
 # SDK HTTP contract
 
-[openapi.json](openapi.json) is the SDK-only snapshot exported from the backend. It contains native SDK operations, their referenced schemas, and the push envelope delivered outside HTTP. Fixtures: [state](state.example.json), [notification](notification.example.json), and [advanced notification](notification.advanced.example.json), and [person-message notification](notification.communication.example.json).
+[openapi.json](openapi.json) is the SDK-only snapshot exported from the backend. It contains native SDK operations, their referenced schemas, and the push envelope delivered outside HTTP. Fixtures: [state](state.example.json), [notification](notification.example.json), [advanced notification](notification.advanced.example.json), [person-message notification](notification.communication.example.json), and [notification with buttons](notification.actions.example.json).
 
 ## Protocol
 
@@ -22,6 +22,13 @@ attribution. Communication notifications use the sender avatar rather than an
 `imageUrl` attachment; promotional offers should use ordinary notification images.
 The corresponding native SDK release, app capabilities/configuration and rebuilt
 app are required before enabling this new presentation.
+
+The optional `actions` array carries 1–4 buttons with localized titles. The SDK
+drops malformed buttons (invalid IDs, blank titles, repeated IDs) and keeps the
+first 4 without discarding the delivery. A tap is reported once per delivery and
+button as an `action` interaction with `actionId`; the backend derives the open for
+buttons where `opensApp` is not `false`, so the SDK never also sends `opened` for
+a button tap. `UNKNOWN_ACTION` rejections are not retried.
 
 ## API generation
 

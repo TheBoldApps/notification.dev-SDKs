@@ -114,7 +114,7 @@ use `pendingOpens` for taps. The SDK does not launch deep links automatically.
 ```dart
 final opensSubscription = sdk.pendingOpens.asyncMap((pending) async {
   for (final open in pending) {
-    await navigateFromNotification(open.notification.deepLink, open.notification.data);
+    await navigateFromNotification(open.deepLink, open.notification.data);
     await sdk.acknowledgeOpen(open.interactionId);
   }
 }).listen((_) {}, onError: reportOpenError);
@@ -130,6 +130,144 @@ in progress, so routing should safely select an already-open destination. For
 non-repeatable actions, deduplicate by `interactionId` in your routing layer.
 If handling fails, the open stays pending; retry through your app's retry flow or
 restart the observer. A new snapshot is not guaranteed immediately.
+
+## Notification buttons (unreleased)
+
+A push can carry up to 4 buttons (`actions`). iOS shows all 4; Android shows
+only the first 3, so put the most important buttons first. Button labels arrive
+already translated. `NotificationPayload.actions` lists them; each
+`NotificationAction` has `id`, `title`, `deepLink`, `opensApp`, `destructive`
+and `requiresUnlock`.
+
+On iOS, buttons on notifications that arrive while the app is in the background
+or not running need the Notification Service Extension from
+[Images on iOS](#images-on-ios): iOS reads the buttons when it displays the
+notification, and only the extension can register them in time. Android needs no
+extra setup.
+
+Every button tap is recorded with its button id. What happens next depends on
+the button:
+
+- **`opensApp: true`** (the default) opens the app, and `pendingOpens` emits a
+  `NotificationOpen` whose `actionId` is the button id and whose
+  `interactionId` is `action:<deliveryId>:<actionId>`. `open.deepLink` is the
+  button's `deepLink` if it has one, otherwise the notification's;
+  `open.action` is the tapped button. Route and acknowledge it like any other
+  open. A tap on the notification body has a `null` `actionId`.
+- **`opensApp: false`** runs your Dart handler without opening the app. No open
+  is added.
+
+### Run Dart code for background buttons
+
+Register a top-level (or static) function annotated with
+`@pragma('vm:entry-point')`, in `main()` on every launch. It doesn't need
+`initialize`:
+
+```dart
+@pragma('vm:entry-point')
+Future<void> onNotificationAction(NotificationActionEvent action) async {
+  // action.actionId, action.deliveryId, action.notification.data, action.occurredAt
+}
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  NotificationDev.onBackgroundAction(onNotificationAction);
+  runApp(const MyApp());
+}
+```
+
+Closures and instance methods are rejected with `INVALID_ARGUMENT`. Pass `null`
+to remove the handler.
+
+**It runs in a separate isolate.** The plugin starts a headless Flutter engine
+for the first tap and keeps it for later taps. The handler shares no memory with
+your UI isolate, even when the app is open: no providers, singletons or
+in-memory caches. Set up whatever it needs inside the handler, and keep that
+setup idempotent, because the isolate is reused.
+
+**Time limits.** The tap is recorded before your handler runs, so it is counted
+even if the handler fails. The whole tap, including starting the engine, has
+about **9 seconds on Android** and **25 seconds on iOS**
+(`NotificationDev.backgroundActionTimeLimit`). The first tap after the app
+process starts pays for engine startup. When time runs out the native SDK stops
+waiting and reports `BACKGROUND_ACTION_TIMEOUT`; Dart code still running is not
+interrupted, but the OS may suspend or end the process at any moment. Await all
+work, put timeouts on network calls, and hand longer or retryable work to a
+background job (for example the
+[`workmanager`](https://pub.dev/packages/workmanager) package). A thrown error is
+reported as `BACKGROUND_ACTION_FAILED`. These reports appear on `diagnostics`
+when the app is running. A repeated tap on the same button of the same
+notification doesn't run the handler again.
+
+**iOS: register plugins for the background engine.** Without this, the handler
+can only use Dart code and `notification_dev`. Add one line to
+`application(_:didFinishLaunchingWithOptions:)` in `ios/Runner/AppDelegate.swift`:
+
+```swift
+import notification_dev
+
+// in application(_:didFinishLaunchingWithOptions:), before super/return:
+NotificationDevPlugin.setPluginRegistrantCallback { registry in
+  GeneratedPluginRegistrant.register(with: registry)
+}
+```
+
+Android registers the app's plugins in the background engine automatically.
+
+**Renaming or moving the handler.** The plugin stores a handle to the function.
+After an update that renames or moves it, taps are recorded but the handler
+doesn't run (`BACKGROUND_ACTION_FAILED`) until the app has been opened once and
+called `onBackgroundAction` again.
+
+**Native handlers.** The plugin sets the native SDK's `onBackgroundAction` when
+a Dart handler is registered. A native handler set by your host app after plugin
+startup replaces it.
+
+### Example: write to Firestore from a button
+
+Set Firebase up again in the handler, wait for the restored sign-in, and wait
+for the write, with a timeout:
+
+```dart
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'firebase_options.dart';
+
+@pragma('vm:entry-point')
+Future<void> onNotificationAction(NotificationActionEvent action) async {
+  if (action.actionId != 'mark_received') return;
+  final orderId = action.notification.data['orderId'] as String?;
+  if (orderId == null) return;
+
+  if (Firebase.apps.isEmpty) {
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  }
+  // The signed-in user is restored asynchronously; currentUser is null until then.
+  final user = await FirebaseAuth.instance
+      .authStateChanges()
+      .first
+      .timeout(const Duration(seconds: 3));
+  if (user == null) return; // Signed out: nothing to do.
+
+  await FirebaseFirestore.instance
+      .collection('users/${user.uid}/orders')
+      .doc(orderId)
+      .update({'receivedAt': FieldValue.serverTimestamp()})
+      .timeout(const Duration(seconds: 5));
+}
+```
+
+On iOS this needs the plugin registrant line above. Firebase Auth can read the
+signed-in user on a locked phone once it has been unlocked since it started;
+before that first unlock the keychain can't be read, so treat failures as "try
+later". Firestore's `update` waits for the server; if it times out, the write
+stays queued in this isolate and is sent only while the process keeps running.
+
+**`requiresUnlock`** asks the user to unlock the device before a background
+button runs (iOS, and Android 12 and later). Use it for buttons such as
+"Approve" or "Delete". Check sensitive actions on your server too, because
+Android 11 and older ignore the flag.
 
 ## Manual integration
 

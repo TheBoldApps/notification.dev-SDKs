@@ -111,6 +111,20 @@ non-repeatable actions, deduplicate by `interactionId` in your routing layer.
 If handling fails, the open stays pending; retry through your app's retry flow or
 restart the observer. A new snapshot is not guaranteed immediately.
 
+## Notification buttons
+
+Android shows the first 3 of a push's buttons. Taps on buttons that open the app
+arrive in `pendingOpens` with `actionId` set. Run code for background buttons
+(`opensApp: false`) by registering a handler in `Application.onCreate`:
+
+```kotlin
+NotificationDev.onBackgroundAction { action ->
+    // About 9 seconds in total; enqueue longer work with WorkManager.
+}
+```
+
+See [notification buttons](../docs/integration/android.md#notification-buttons).
+
 ## Verify your integration
 
 On a device with matching FCM/APNs providers, send a notification and tap it while

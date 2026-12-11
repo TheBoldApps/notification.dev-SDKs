@@ -58,4 +58,33 @@ class PublicModelsTest {
 
         assertEquals(registration, wireJson.decodeFromString<Registration>(wireJson.encodeToString(registration)))
     }
+
+    @Test
+    fun notificationActionsRoundTripWithDocumentedDefaults() {
+        val json = """{
+            "version":1,"deliveryId":"delivery","associationId":"association",
+            "expiresAt":1900000000000,"title":"Title","body":"Body","data":{},"deepLink":null,
+            "actions":[{"id":"view","title":"View"},
+                {"id":"archive","title":"Archive","deepLink":"example://a","opensApp":false,"destructive":true,"requiresUnlock":true}]
+        }"""
+        val payload = wireJson.decodeFromString<NotificationPayload>(json)
+
+        assertEquals(NotificationAction("view", "View"), payload.actions[0])
+        assertEquals(NotificationAction("view", "View", null, opensApp = true, destructive = false, requiresUnlock = false), payload.actions[0])
+        assertEquals(NotificationAction("archive", "Archive", "example://a", opensApp = false, destructive = true, requiresUnlock = true), payload.actions[1])
+        assertEquals(payload, wireJson.decodeFromString<NotificationPayload>(wireJson.encodeToString(payload)))
+        assertEquals(emptyList(), wireJson.decodeFromString<NotificationPayload>(
+            """{"deliveryId":"d","associationId":"a","expiresAt":1,"title":"t","body":"b"}""").actions)
+        assertFalse(wireJson.encodeToJsonElement(payload.copy(actions = emptyList())).jsonObject.containsKey("actions"))
+
+        val open = NotificationOpen("action:delivery:view", payload, 5, actionId = "view")
+        assertEquals(open, wireJson.decodeFromString<NotificationOpen>(wireJson.encodeToString(open)))
+        assertNull(wireJson.decodeFromString<NotificationOpen>(
+            wireJson.encodeToString(NotificationOpen("open:delivery", payload, 5))).actionId)
+
+        val event = NotificationActionEvent("archive", "delivery", payload, 7)
+        val encoded = wireJson.encodeToJsonElement(event).jsonObject
+        assertEquals(setOf("actionId", "deliveryId", "notification", "occurredAt"), encoded.keys)
+        assertEquals(event, wireJson.decodeFromJsonElement<NotificationActionEvent>(encoded))
+    }
 }

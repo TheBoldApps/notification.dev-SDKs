@@ -5,6 +5,9 @@ require 'xcodeproj'
 module NotificationDevExpo
   URL = 'https://github.com/TheBoldApps/notification.dev-SDKs.git'.freeze
   VERSION = '0.6.0'.freeze
+  # Created by the config plugin (withNotificationDev.js); must match NSE_TARGET there.
+  EXTENSION_TARGET = 'NotificationDevNotificationService'.freeze
+  EXTENSION_PRODUCT = 'NotificationDevServiceExtension'.freeze
 
   def self.attach(project, target)
     local_path = ENV['NOTIFICATION_DEV_SWIFT_PACKAGE_PATH']
@@ -35,11 +38,28 @@ module NotificationDevExpo
         reference.remove_from_project
       end
     end
+    link_extension(project, package)
     # The bridge archive already includes the static Swift package product.
     # Adding a product dependency here would produce duplicate symbols.
     target.build_configurations.each do |configuration|
       configuration.build_settings['EXCLUDED_ARCHS[sdk=iphonesimulator*]'] = '$(inherited) x86_64'
     end
+  end
+
+  # The Notification Service Extension is a separate binary: it links only the extension product.
+  def self.link_extension(project, package)
+    extension = project.targets.find { |candidate| candidate.name == EXTENSION_TARGET }
+    return unless extension
+    dependency = extension.package_product_dependencies.find { |product| product.product_name == EXTENSION_PRODUCT }
+    unless dependency
+      dependency = project.new(Xcodeproj::Project::Object::XCSwiftPackageProductDependency)
+      dependency.product_name = EXTENSION_PRODUCT
+      extension.package_product_dependencies << dependency
+      file = project.new(Xcodeproj::Project::Object::PBXBuildFile)
+      file.product_ref = dependency
+      extension.frameworks_build_phase.files << file
+    end
+    dependency.package = package
   end
 
   def self.install_swift_package(installer)

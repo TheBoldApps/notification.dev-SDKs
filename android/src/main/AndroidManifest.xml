@@ -6,6 +6,7 @@
         <service android:name=".NotificationMessagingService" android:exported="false">
             <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
         </service>
+        <receiver android:name=".NotificationActionReceiver" android:exported="false" />
         <activity android:name=".PermissionActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 </manifest>

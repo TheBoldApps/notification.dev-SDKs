@@ -2510,6 +2510,11 @@
           "type": {
             "$ref": "#/components/schemas/InteractionType"
           },
+          "actionId": {
+            "pattern": "^[a-z0-9_-]{1,64}$",
+            "description": "The tapped button's action ID. Required when type is action, and only allowed then.",
+            "type": "string"
+          },
           "occurredAt": {
             "minimum": 0,
             "maximum": 8640000000000000,
@@ -2526,7 +2531,8 @@
       "InteractionType": {
         "enum": [
           "received",
-          "opened"
+          "opened",
+          "action"
         ],
         "type": "string"
       },
@@ -2722,6 +2728,46 @@
               "sender",
               "conversationId"
             ]
+          },
+          "actions": {
+            "minItems": 1,
+            "maxItems": 4,
+            "description": "Notification buttons with unique IDs. iOS shows up to 4; Android shows the first 3. Requires the next SDK release; older SDKs show no buttons.",
+            "type": "array",
+            "items": {
+              "additionalProperties": false,
+              "type": "object",
+              "properties": {
+                "id": {
+                  "pattern": "^[a-z0-9_-]{1,64}$",
+                  "type": "string"
+                },
+                "title": {
+                  "minLength": 1,
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                "deepLink": {
+                  "type": "string"
+                },
+                "opensApp": {
+                  "description": "Defaults to true: the tap opens the app, at deepLink when set. False runs the app's background action handler without opening it.",
+                  "type": "boolean"
+                },
+                "destructive": {
+                  "description": "iOS shows the button in red.",
+                  "type": "boolean"
+                },
+                "requiresUnlock": {
+                  "description": "Ask the user to unlock the device first. No effect on Android 11 and older; also check sensitive actions on your server.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "title"
+              ]
+            }
           },
           "contentAvailable": {
             "type": "boolean"

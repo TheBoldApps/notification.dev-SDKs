@@ -207,7 +207,14 @@ class NotificationPayload {
           ? null
           : CommunicationNotification.fromJson(
               json['communication'] as JsonMap,
-            );
+            ),
+      actions = List<NotificationAction>.unmodifiable(
+        (json['actions'] as List? ?? const []).whereType<Map>().map(
+          (action) =>
+              NotificationAction.fromJson(action.cast<String, Object?>()),
+        ),
+      ),
+      _json = immutableJson(json);
 
   final int version;
   final String deliveryId;
@@ -226,6 +233,100 @@ class NotificationPayload {
   final String? imageUrl;
   final bool? contentAvailable;
   final CommunicationNotification? communication;
+
+  /// Buttons in display order (at most 4); empty when the push has none.
+  /// Android displays only the first 3.
+  final List<NotificationAction> actions;
+
+  final JsonMap _json;
+
+  /// The button with [id], if the notification has one.
+  NotificationAction? action(String id) {
+    for (final action in actions) {
+      if (action.id == id) return action;
+    }
+    return null;
+  }
+
+  /// The payload as the native SDK encoded it.
+  JsonMap toJson() => _json;
+}
+
+/// A notification button. Titles arrive already localized by the backend.
+class NotificationAction {
+  const NotificationAction({
+    required this.id,
+    required this.title,
+    this.deepLink,
+    this.opensApp = true,
+    this.destructive = false,
+    this.requiresUnlock = false,
+  });
+
+  NotificationAction.fromJson(JsonMap json)
+    : id = json['id'] as String,
+      title = json['title'] as String,
+      deepLink = json['deepLink'] as String?,
+      opensApp = json['opensApp'] as bool? ?? true,
+      destructive = json['destructive'] as bool? ?? false,
+      requiresUnlock = json['requiresUnlock'] as bool? ?? false;
+
+  final String id;
+  final String title;
+
+  /// Used only when [opensApp] is true.
+  final String? deepLink;
+
+  /// True brings the app to the foreground and adds a pending open with
+  /// [NotificationOpen.actionId]. False runs the background action handler
+  /// without opening the app.
+  final bool opensApp;
+
+  /// iOS shows the button in red; Android has no equivalent style.
+  final bool destructive;
+
+  /// Asks the user to unlock the device before a background button runs
+  /// (iOS, and Android 12+).
+  final bool requiresUnlock;
+
+  JsonMap toJson() => {
+    'id': id,
+    'title': title,
+    if (deepLink != null) 'deepLink': deepLink,
+    'opensApp': opensApp,
+    'destructive': destructive,
+    'requiresUnlock': requiresUnlock,
+  };
+}
+
+/// A recorded tap on a button whose `opensApp` is false, passed to the
+/// handler registered with `NotificationDev.onBackgroundAction`.
+class NotificationActionEvent {
+  NotificationActionEvent.fromJson(JsonMap json)
+    : actionId = json['actionId'] as String,
+      deliveryId = json['deliveryId'] as String,
+      notification = NotificationPayload.fromJson(
+        json['notification'] as JsonMap,
+      ),
+      occurredAt = (json['occurredAt'] as num).toInt();
+
+  /// Always one of `notification.actions`.
+  final String actionId;
+  final String deliveryId;
+  final NotificationPayload notification;
+
+  /// Milliseconds since Unix epoch at which the SDK recorded the tap.
+  final int occurredAt;
+
+  /// The tapped button.
+  NotificationAction? get action => notification.action(actionId);
+
+  JsonMap toJson() => {
+    'actionId': actionId,
+    'deliveryId': deliveryId,
+    'notification': notification.toJson(),
+    'occurredAt': occurredAt,
+  };
 }
 
 class CommunicationSender {
@@ -261,11 +362,25 @@ class NotificationOpen {
       notification = NotificationPayload.fromJson(
         json['notification'] as JsonMap,
       ),
-      openedAt = json['openedAt'] as int;
+      openedAt = json['openedAt'] as int,
+      actionId = json['actionId'] as String?;
 
+  /// `open:<deliveryId>` for a tap on the notification, or
+  /// `action:<deliveryId>:<actionId>` for a button that opens the app.
   final String interactionId;
   final NotificationPayload notification;
   final int openedAt;
+
+  /// The tapped button's id, or `null` for a tap on the notification itself.
+  final String? actionId;
+
+  /// The tapped button, or `null` for a tap on the notification itself.
+  NotificationAction? get action =>
+      actionId == null ? null : notification.action(actionId!);
+
+  /// Where to route: the tapped button's deep link if it has one, otherwise
+  /// the notification's.
+  String? get deepLink => action?.deepLink ?? notification.deepLink;
 }
 
 JsonMap immutableJson(JsonMap value) => UnmodifiableMapView(

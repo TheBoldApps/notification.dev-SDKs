@@ -22,6 +22,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        // Buttons with opensApp false run here without opening the app (about 25 seconds).
+        NotificationDev.onBackgroundAction = { action in
+            NSLog("notification.dev background action %@ for %@", action.actionId, action.deliveryId)
+        }
         // ActivityKit can relaunch the simulator app without simctl's environment.
         // Remember only public configuration; credentials remain in SDK secure storage.
         let defaults = UserDefaults.standard
@@ -338,7 +342,8 @@ struct ContentView: View {
                     ForEach(model.opens) { open in
                         VStack(alignment: .leading) {
                             Text(open.notification.title)
-                            Text(open.notification.deepLink ?? "No deep link")
+                            if let actionId = open.actionId { Text("Button: \(actionId)") }
+                            Text(open.deepLink ?? "No deep link")
                             Button("Acknowledge") {
                                 model.run { try await $0.acknowledgeOpen(open.interactionId) }
                             }

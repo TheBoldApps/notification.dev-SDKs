@@ -61,7 +61,13 @@ public final class NotificationDevAppDelegateSubscriber: ExpoAppDelegateSubscrib
   ) -> Bool {
     // UIKit delivers notification responses after launch. Own the delegate before
     // returning, while allowing the callback to await asynchronous SDK startup.
-    MainActor.assumeIsolated { NativeStartup.delegate.install() }
+    MainActor.assumeIsolated {
+      NativeStartup.delegate.install()
+      // iOS launches the app in the background for buttons that don't open it; JavaScript runs the handler.
+      // Installed only when JavaScript registered a handler on an earlier launch, so apps without one
+      // keep the SDK's BACKGROUND_ACTION_UNHANDLED report instead of waiting out the time limit.
+      BackgroundActionBridge.installIfEnabled()
+    }
     Task { @MainActor in _ = try? await NativeStartup.client() }
     return true
   }

@@ -116,7 +116,9 @@ public struct NotificationPayload: Codable, Equatable, Sendable {
     public let communication: CommunicationMessage?
     public let imageUrl: String?
     public let contentAvailable: Bool?
-    enum CodingKeys: String, CodingKey { case version, deliveryId, associationId, expiresAt, title, body, data, deepLink, collapseId, threadId, ttlSeconds, priority, ios, android, communication, imageUrl, contentAvailable }
+    /// Buttons in display order (at most 4); empty when the push has none. Malformed entries are dropped.
+    public let actions: [NotificationAction]
+    enum CodingKeys: String, CodingKey { case version, deliveryId, associationId, expiresAt, title, body, data, deepLink, collapseId, threadId, ttlSeconds, priority, ios, android, communication, imageUrl, contentAvailable, actions }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         version = try values.decode(Int.self, forKey: .version)
@@ -136,7 +138,14 @@ public struct NotificationPayload: Codable, Equatable, Sendable {
         communication = try? values.decode(CommunicationMessage.self, forKey: .communication)
         imageUrl = try values.decodeIfPresent(String.self, forKey: .imageUrl)
         contentAvailable = try values.decodeIfPresent(Bool.self, forKey: .contentAvailable)
+        let decoded = (try? values.decodeIfPresent([LossyAction].self, forKey: .actions))?.compactMap(\.value) ?? []
+        let valid = Set(NotificationActionCategories.sanitized(decoded.map(\.categoryButton)).map(\.id))
+        var seen = Set<String>()
+        actions = decoded.filter { valid.contains($0.id) && seen.insert($0.id).inserted }
     }
+
+    /// The button with this id, if the notification has one.
+    public func action(_ id: String) -> NotificationAction? { actions.first { $0.id == id } }
 
 }
 
@@ -144,11 +153,105 @@ public struct NotificationEvent: Codable, Equatable, Sendable {
     public let notification: NotificationPayload
 }
 
+/// A tap awaiting app routing. Body taps have `interactionId` `open:<deliveryId>` and a nil `actionId`;
+/// taps on buttons that open the app have `action:<deliveryId>:<actionId>`.
 public struct NotificationOpen: Codable, Equatable, Sendable, Identifiable {
     public let interactionId: String
     public let notification: NotificationPayload
     public let openedAt: Int64
+    /// The tapped button's id, or nil for a tap on the notification itself.
+    public let actionId: String?
     public var id: String { interactionId }
+    /// The tapped button, or nil for a tap on the notification itself.
+    public var action: NotificationAction? { actionId.flatMap(notification.action) }
+    /// Where to route: the tapped button's `deepLink` if it has one, otherwise the notification's.
+    public var deepLink: String? { action?.deepLink ?? notification.deepLink }
+}
+
+/// A notification button. Titles are already localized by the backend.
+public struct NotificationAction: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let title: String
+    /// Used only when `opensApp` is true.
+    public let deepLink: String?
+    /// True brings the app to the foreground and adds a pending open. False runs
+    /// `NotificationDev.onBackgroundAction` without opening the app.
+    public let opensApp: Bool
+    /// Shown in red.
+    public let destructive: Bool
+    /// iOS asks the user to unlock the device before the action runs.
+    public let requiresUnlock: Bool
+
+    enum CodingKeys: String, CodingKey { case id, title, deepLink, opensApp, destructive, requiresUnlock }
+
+    public init(
+        id: String, title: String, deepLink: String? = nil, opensApp: Bool = true,
+        destructive: Bool = false, requiresUnlock: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.deepLink = deepLink
+        self.opensApp = opensApp
+        self.destructive = destructive
+        self.requiresUnlock = requiresUnlock
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        title = try values.decode(String.self, forKey: .title)
+        deepLink = try values.decodeIfPresent(String.self, forKey: .deepLink)
+        opensApp = try values.decodeIfPresent(Bool.self, forKey: .opensApp) ?? true
+        destructive = try values.decodeIfPresent(Bool.self, forKey: .destructive) ?? false
+        requiresUnlock = try values.decodeIfPresent(Bool.self, forKey: .requiresUnlock) ?? false
+    }
+
+    var categoryButton: NotificationActionCategories.Button {
+        .init(id: id, title: title, opensApp: opensApp, destructive: destructive, requiresUnlock: requiresUnlock)
+    }
+}
+
+private struct LossyAction: Decodable {
+    let value: NotificationAction?
+    init(from decoder: Decoder) throws { value = try? NotificationAction(from: decoder) }
+}
+
+/// A recorded button tap, passed to `NotificationDev.onBackgroundAction` for buttons with `opensApp` false.
+public struct NotificationActionEvent: Codable, Equatable, Sendable {
+    /// Always one of `notification.actions`.
+    public let actionId: String
+    public let deliveryId: String
+    public let notification: NotificationPayload
+    /// When the SDK recorded the tap; encoded as epoch milliseconds, like the core.
+    public let occurredAt: Date
+
+    enum CodingKeys: String, CodingKey { case actionId, deliveryId, notification, occurredAt }
+
+    public init(actionId: String, deliveryId: String, notification: NotificationPayload, occurredAt: Date) {
+        self.actionId = actionId
+        self.deliveryId = deliveryId
+        self.notification = notification
+        self.occurredAt = occurredAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        actionId = try values.decode(String.self, forKey: .actionId)
+        deliveryId = try values.decode(String.self, forKey: .deliveryId)
+        notification = try values.decode(NotificationPayload.self, forKey: .notification)
+        occurredAt = Date(timeIntervalSince1970: TimeInterval(try values.decode(Int64.self, forKey: .occurredAt)) / 1000)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(actionId, forKey: .actionId)
+        try values.encode(deliveryId, forKey: .deliveryId)
+        try values.encode(notification, forKey: .notification)
+        try values.encode(Int64((occurredAt.timeIntervalSince1970 * 1000).rounded()), forKey: .occurredAt)
+    }
+
+    /// The tapped button.
+    public var action: NotificationAction? { notification.action(actionId) }
 }
 
 public struct IosNotificationOptions: Codable, Equatable, Sendable {

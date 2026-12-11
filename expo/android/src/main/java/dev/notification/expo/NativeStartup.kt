@@ -15,13 +15,17 @@ internal object NativeStartup {
 
     @Synchronized
     fun start(context: Context) {
+        val application = context.applicationContext
+        // Before initialize, so a process started only for a button tap has the handler before the receiver runs.
+        // Installed only when JavaScript registered a handler on an earlier launch.
+        BackgroundActionBridge.installIfEnabled(application)
         try {
             val metadata = context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA).metaData
             val raw = requireNotNull(metadata?.getString("dev.notification.expo.CONFIG")) { "Add the notification.dev Expo config plugin" }
             val config = JSONObject(raw)
             val icon = context.resources.getIdentifier(config.getString("androidSmallIcon"), "drawable", context.packageName)
             require(icon != 0) { "Notification small icon is missing" }
-            NotificationDev.initialize(context.applicationContext as Application, SdkConfig(
+            NotificationDev.initialize(application as Application, SdkConfig(
                 projectId = config.getString("projectId"),
                 baseUrl = config.getString("baseUrl"),
                 smallIcon = icon,

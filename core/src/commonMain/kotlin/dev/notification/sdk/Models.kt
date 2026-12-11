@@ -91,7 +91,27 @@ data class NotificationPayload(
     @EncodeDefault(NEVER) val android: AndroidNotificationOptions? = null,
     @EncodeDefault(NEVER) val imageUrl: String? = null,
     @EncodeDefault(NEVER) val contentAvailable: Boolean? = null,
-    @EncodeDefault(NEVER) val communication: CommunicationNotification? = null
+    @EncodeDefault(NEVER) val communication: CommunicationNotification? = null,
+    /**
+     * Notification buttons in display order: at most 4, unique valid ids and non-blank titles.
+     * Empty when the push has no buttons; CoreClient.decodeNotification drops malformed entries.
+     */
+    @EncodeDefault(NEVER) val actions: List<NotificationAction> = emptyList()
+)
+
+/**
+ * A notification button. Titles are already localized by the backend.
+ * [deepLink] applies only when [opensApp] is true. [opensApp] false runs the app's
+ * background action handler without bringing the app to the foreground.
+ */
+@Serializable
+data class NotificationAction(
+    val id: String,
+    val title: String,
+    val deepLink: String? = null,
+    val opensApp: Boolean = true,
+    val destructive: Boolean = false,
+    val requiresUnlock: Boolean = false
 )
 
 @Serializable
@@ -127,8 +147,31 @@ data class AndroidNotificationOptions(
     val channelId: String? = null, val groupKey: String? = null, val groupSummary: String? = null
 )
 
+/**
+ * A tap awaiting app routing. Body taps have `interactionId` `open:<deliveryId>` and a null [actionId];
+ * taps on buttons that open the app have `action:<deliveryId>:<actionId>`. Remove with acknowledgeOpen.
+ */
 @Serializable
-data class NotificationOpen(val interactionId: String, val notification: NotificationPayload, val openedAt: Long)
+data class NotificationOpen(
+    val interactionId: String,
+    val notification: NotificationPayload,
+    val openedAt: Long,
+    /** The tapped button's id, or null for a tap on the notification itself. */
+    @EncodeDefault(NEVER) val actionId: String? = null
+)
+
+/**
+ * A recorded button tap. [actionId] is always one of `notification.actions`. Platform adapters pass it to
+ * background (opensApp = false) action handlers.
+ */
+@Serializable
+data class NotificationActionEvent(
+    val actionId: String,
+    val deliveryId: String,
+    val notification: NotificationPayload,
+    /** Epoch milliseconds at which the SDK recorded the tap. */
+    val occurredAt: Long
+)
 
 @Serializable
 data class NotificationEvent(val notification: NotificationPayload)

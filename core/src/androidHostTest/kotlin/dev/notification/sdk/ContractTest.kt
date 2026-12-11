@@ -73,6 +73,26 @@ class ContractTest {
         assertNotNull(state.user.email)
     }
 
+    @Test fun actionsFixtureDecodesUsingPublicAndGeneratedModels() {
+        val json = javaClass.getResource("/notification.actions.example.json")!!.readText()
+        val push = wireJson.decodeFromString<NotificationPayload>(json)
+        val generated = wireJson.decodeFromString<dev.notification.sdk.generated.model.NotificationPayload>(json)
+        val config = CoreConfig("project")
+        val client = CoreClient(config, object : SecureStorage {
+            override suspend fun load(): String? = null
+            override suspend fun save(state: String) {}
+        }, HttpTransport(config))
+
+        try {
+            assertEquals(push, client.decodeNotification(json))
+        } finally { client.close() }
+        assertEquals(listOf("track", "mark_received", "cancel"), push.actions.map { it.id })
+        assertEquals(generated.actions!!.map { it.id }, push.actions.map { it.id })
+        assertEquals(NotificationAction("track", "Track order", "example://orders/order-123/tracking"), push.actions[0])
+        assertFalse(push.actions[1].opensApp)
+        assertTrue(push.actions[2].destructive && push.actions[2].requiresUnlock && !push.actions[2].opensApp)
+    }
+
     @Test fun transportUsesSingleUserPatchWithoutIdentityProof() = runTest {
         MockWebServer().use { server ->
             server.start()

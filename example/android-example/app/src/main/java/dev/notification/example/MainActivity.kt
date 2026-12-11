@@ -116,7 +116,9 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             NotificationDev.pendingOpens.collect { opens ->
                 opens.forEach {
-                    toast("Opened ${it.notification.title}; link: ${it.notification.deepLink}")
+                    val button = it.notification.actions.firstOrNull { action -> action.id == it.actionId }
+                    val link = button?.deepLink ?: it.notification.deepLink
+                    toast("Opened ${it.notification.title}${button?.let { b -> " via ${b.title}" } ?: ""}; link: $link")
                     NotificationDev.acknowledgeOpen(it.interactionId)
                 }
             }

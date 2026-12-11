@@ -136,6 +136,72 @@ non-repeatable actions, deduplicate by `interactionId` in your routing layer.
 If handling fails, the open stays pending; retry through your app's retry flow or
 restart the observer. A new snapshot is not guaranteed immediately.
 
+## Notification buttons (unreleased)
+
+A push can carry up to 4 buttons (`actions`). Android displays at most 3, so the
+SDK adds only the first 3; put the most important buttons first. Button labels
+arrive already translated. Buttons need no extra setup beyond the launcher
+Activity forwarding above.
+
+- **Buttons that open the app** (`opensApp: true`, the default) launch your
+  launcher Activity. `handleIntent` records the tap, and it arrives in
+  `pendingOpens` with `actionId` set and `interactionId`
+  `action:<deliveryId>:<actionId>`. Route it like a body tap, using the
+  button's own deep link, then call `acknowledgeOpen`. The tap also counts as an
+  open.
+
+  ```kotlin
+  for (open in pending) {
+      val button = open.notification.actions.firstOrNull { it.id == open.actionId }
+      navigateFromNotification(button?.deepLink ?: open.notification.deepLink, open.notification.data)
+      NotificationDev.acknowledgeOpen(open.interactionId)
+  }
+  ```
+
+- **Background buttons** (`opensApp: false`) do not open the app. The SDK's own
+  receiver records the tap and runs your handler. Register it in
+  `Application.onCreate`, before or after `initialize`, so it is present when
+  Android starts your process only for the tap:
+
+  ```kotlin
+  class ExampleApplication : Application() {
+      override fun onCreate() {
+          super.onCreate()
+          NotificationDev.initialize(this, SdkConfig(
+              projectId = "YOUR_PUBLIC_PROJECT_UUID",
+              smallIcon = R.drawable.ic_notification,
+          ))
+          NotificationDev.onBackgroundAction { action ->
+              when (action.actionId) {
+                  "archive" -> WorkManager.getInstance(this)
+                      .enqueue(OneTimeWorkRequestBuilder<ArchiveWorker>()
+                          .setInputData(workDataOf("deliveryId" to action.deliveryId))
+                          .build())
+              }
+          }
+      }
+  }
+  ```
+
+  The handler is a `suspend` function receiving a `NotificationActionEvent`
+  (`actionId`, `deliveryId`, `notification` with its `data`, `occurredAt`). The
+  tap is recorded before it runs, and the whole tap has about 9 seconds; the
+  handler is then cancelled and `BACKGROUND_ACTION_TIMEOUT` is emitted on
+  `diagnostics` (`BACKGROUND_ACTION_FAILED` when it throws,
+  `BACKGROUND_ACTION_UNHANDLED` when no handler is registered). For network
+  calls or anything longer, enqueue WorkManager work from the handler. Pass
+  `null` to `onBackgroundAction` to remove the handler.
+
+Every button tap is reported once per delivery and button as an `action`
+interaction, and a second tap on the same button does not run the handler again.
+The SDK removes the notification after a button tap.
+
+`requiresUnlock` asks the user to unlock the device before the button runs. It
+works on Android 12 (API 31) and later and does nothing on older versions, so
+also check sensitive actions (approve, delete, unlock) on your server, for
+example from the `push.action_clicked` webhook. `destructive` has no visual
+style on Android.
+
 ## HTTP development endpoints
 
 HTTPS is required by default. Explicitly set `allowHttp: true` (Swift:

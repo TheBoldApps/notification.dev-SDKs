@@ -36,6 +36,7 @@ public final class NotificationDevModule: Module, @unchecked Sendable {
     }
     OnDestroy {
       Task { @MainActor in
+        BackgroundActionBridge.detach(self)
         self.stopObservers()
         for task in self.calls.values { task.cancel() }
         self.calls.removeAll()
@@ -51,9 +52,26 @@ public final class NotificationDevModule: Module, @unchecked Sendable {
       startObservers()
       return nil
     }
+    let args = try JSONDecoder().decode([String: JSONValue].self, from: Data(argumentsJson.utf8))
+    // Background button taps run before (or without) initialize.
+    switch method {
+    case "backgroundActionHandlerReady":
+      BackgroundActionBridge.ready(self)
+      return nil
+    case "setBackgroundActionHandlerEnabled":
+      guard case .bool(let enabled) = args["enabled"] else { throw BridgeFailure.invalidArgument }
+      BackgroundActionBridge.setEnabled(enabled)
+      return nil
+    case "completeBackgroundAction":
+      guard case .string(let id) = args["id"] else { throw BridgeFailure.invalidArgument }
+      var error: String?
+      if case .string(let message) = args["error"] { error = message }
+      BackgroundActionBridge.complete(id, error: error)
+      return nil
+    default: break
+    }
     guard initialized else { throw BridgeFailure.notInitialized }
     let sdk = try await NativeStartup.client()
-    let args = try JSONDecoder().decode([String: JSONValue].self, from: Data(argumentsJson.utf8))
     if method.hasPrefix("liveActivities.") {
       return try encode(await sdk.liveActivityBridge.invoke(method, arguments: args))
     }
@@ -222,6 +240,9 @@ public final class NotificationDevModule: Module, @unchecked Sendable {
   }
 
   private func emit(_ name: String, _ json: String) { sendEvent("onEvent", ["name": name, "json": json]) }
+
+  @MainActor
+  func emitBackgroundAction(_ request: String) { emit("backgroundAction", request) }
 }
 
 private func authorizationName(_ status: UNAuthorizationStatus) -> String {

@@ -78,7 +78,7 @@ use `pendingOpens` for taps. The SDK does not launch deep links automatically.
 ```dart
 final opensSubscription = sdk.pendingOpens.asyncMap((pending) async {
   for (final open in pending) {
-    await navigateFromNotification(open.notification.deepLink, open.notification.data);
+    await navigateFromNotification(open.deepLink, open.notification.data);
     await sdk.acknowledgeOpen(open.interactionId);
   }
 }).listen((_) {}, onError: reportOpenError);
@@ -94,6 +94,16 @@ in progress, so routing should safely select an already-open destination. For
 non-repeatable actions, deduplicate by `interactionId` in your routing layer.
 If handling fails, the open stays pending; retry through your app's retry flow or
 restart the observer. A new snapshot is not guaranteed immediately.
+
+## Notification buttons
+
+Buttons that open the app arrive in `pendingOpens` with `actionId` set;
+`open.deepLink` prefers the button's deep link. For buttons with
+`opensApp: false`, register a top-level `@pragma('vm:entry-point')` function with
+`NotificationDev.onBackgroundAction(handler)` in `main()`. It runs in a separate
+background isolate within about 9 s (Android) or 25 s (iOS) of the tap. See
+[Notification buttons](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/docs/integration/flutter.md#notification-buttons-unreleased)
+for the iOS plugin registrant line, time limits and a Firebase example.
 
 ## Manual integration
 
