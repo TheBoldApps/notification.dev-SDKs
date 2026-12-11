@@ -261,10 +261,10 @@ background taps and report them as `BACKGROUND_ACTION_UNHANDLED`.
   and iOS). Check sensitive actions on your server too, because Android 11 and
   older ignore it. Before the first unlock after a reboot, the keychain and
   encrypted storage can't be read; treat such failures as "try later".
-- Without a handler (never registered, or removed with `onBackgroundAction(null)`),
-  taps are still recorded and report `BACKGROUND_ACTION_FAILED` or
-  `BACKGROUND_ACTION_TIMEOUT`. Server-side alternative: the `push.action_clicked`
-  webhook.
+- **Server-side alternative.** If you handle background buttons on your server
+  instead of in the app, subscribe to the `push.action_clicked` webhook and
+  leave `onBackgroundAction` unset. Taps are still recorded and delivered to the
+  webhook (and reported locally as `BACKGROUND_ACTION_UNHANDLED`).
 
 ### iOS Notification Service Extension
 
