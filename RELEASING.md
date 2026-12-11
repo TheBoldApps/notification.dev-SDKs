@@ -209,9 +209,15 @@ Expo app, run prebuild, and build Android plus iOS simulator/device destinations
 using released dependencies. Repeat prebuild and pod installation to check
 idempotency. Run the example's device checks with configured FCM/APNs providers.
 
-Confirm npm scope ownership and package name availability. After verification
-and approval to publish, run `npm publish --access public` from `expo/`.
-Never replace a published version; bump the wrapper version for corrections.
+Publish with GitHub Actions: push the release commit and tag, then run
+**Actions → Publish Expo package → Run workflow** on the release tag. The
+workflow runs the tests and publishes with npm trusted publishing (OIDC), so no
+npm token exists anywhere. Set this up once on npmjs.com: package
+`@notification.dev/expo` → **Settings → Trusted publishing → GitHub Actions**,
+organization `TheBoldApps`, repository `notification.dev-SDKs`, workflow
+`publish-expo.yml`. Then, under **Publishing access**, choose to require 2FA and
+disallow tokens. Never replace a published version; bump the wrapper version for
+corrections.
 
 ## Coordinated 0.2.0 release
 

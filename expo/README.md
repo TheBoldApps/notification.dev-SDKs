@@ -217,17 +217,17 @@ the plugin and build Android and iOS using the released native SDKs; see the
 Verify registration, delivery, and notification taps on configured devices.
 Commit and push the tested release sources before publishing.
 
-Authenticate and publish the same tarball you tested:
+Publish from GitHub Actions (**Publish Expo package**, run on the release tag);
+it uses npm trusted publishing, so no npm token is needed. See
+[RELEASING.md](https://github.com/TheBoldApps/notification.dev-SDKs/blob/main/RELEASING.md#expo--npm).
+Then check the registry:
 
 ```sh
-npm login --registry=https://registry.npmjs.org/
-npm whoami --registry=https://registry.npmjs.org/
-npm publish ./notification.dev-expo-0.7.0.tgz --access public --tag latest --registry=https://registry.npmjs.org/
 npm view @notification.dev/expo@0.7.0 version dist.integrity --registry=https://registry.npmjs.org/
 npm view @notification.dev/expo dist-tags --registry=https://registry.npmjs.org/
 ```
 
-Complete npm's authentication prompts. `--access public` makes the scoped package
+`--access public` makes the scoped package
 public; see [npm's publishing guide](https://docs.npmjs.com/creating-and-publishing-scoped-public-packages/).
 If that name/version already exists, stop: npm versions cannot be reused.
 For future releases, update the package version and substitute the new version

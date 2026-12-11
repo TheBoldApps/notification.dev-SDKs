@@ -1,0 +1,35 @@
+name: Publish Expo package
+
+# Publishes @notification.dev/expo to npm with trusted publishing (OIDC): npm
+# trusts this workflow file, so no npm token is stored anywhere. Run it from the
+# release tag after the native Android and Swift releases are available.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-expo
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: expo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install --global npm@latest
+      - run: npm ci
+      - run: npm test
+      - run: gem install xcodeproj --no-document --user-install
+      - run: ruby test/spm_test.rb
+      - run: npm publish --access public --tag latest
